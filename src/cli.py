@@ -48,8 +48,8 @@ def main():
     db = JobStateDB(db_path)
 
     if args.scan:
-        n = scan_once(Path(folders["incoming_raw"]), db)
-        print(f"Queued {n} new file(s).")
+        r = scan_once(Path(folders["incoming_raw"]), db, cfg, folders, settle_sec=0)
+        print(f"Queued {r['new']} new photo(s); {r['already_finished']} already finished; {r['ignored']} finished photo(s) left alone.")
 
     if args.run:
         counts = run_batch(db_path, cfg, folders)

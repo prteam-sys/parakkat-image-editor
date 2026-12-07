@@ -79,9 +79,8 @@ _TEAM_RAW = re.compile(
 
 
 def parse_filename(name: str, cfg: dict) -> Optional[ParsedName]:
-    """Returns None (never raises) for a file that doesn't match -- callers
-    treat non-matching files as 'needs manual naming fix', they don't crash
-    the batch over one bad filename."""
+    """Returns None (never raises) for a file that doesn't match. A
+    non-matching photo is still edited; it just has no SKU to double-check."""
     name = Path(name).name
     m = _pattern_regex(cfg).match(name)
     if m:
@@ -90,6 +89,30 @@ def parse_filename(name: str, cfg: dict) -> Optional[ParsedName]:
     if m:
         return ParsedName(sku=m["sku"].upper(), stage="raw", seq=m["seq"].zfill(2), ext=m["ext"])
     return None
+
+
+def finished_stem(parsed: ParsedName) -> str:
+    """Name of the finished photo, the way Sanal already names his:
+    RAW PGB21-26-091_3.webp (or PGB21-26-091__raw__03.jpg) -> PGB21-26-091_3."""
+    return f"{parsed.sku}_{int(parsed.seq)}"
+
+
+# Names never stop a photo from being edited; they only pick the finished
+# photo's name. That name is never the raw's own, so an original is never
+# overwritten, and the scanner can tell the pair apart.
+EDITED_SUFFIX = " edited"
+_RAW_TOKEN = re.compile(r"^raw[ _.\-]+|[ _.\-]+raw$", re.IGNORECASE)
+
+
+def output_stem(name: str, cfg: dict) -> str:
+    """RAW PGB21-26-091_01.webp -> PGB21-26-091_1 (Sanal's style);
+    RAW Necklace new.webp -> Necklace new; IMG_1234.jpg -> IMG_1234 edited."""
+    parsed = parse_filename(name, cfg)
+    if parsed and parsed.stage == "raw":
+        return finished_stem(parsed)
+    stem = Path(name).stem
+    bare = _RAW_TOKEN.sub("", stem).strip()
+    return bare if bare and bare != stem else stem + EDITED_SUFFIX
 
 
 def is_valid(name: str, cfg: dict) -> bool:
@@ -101,38 +124,47 @@ def is_valid(name: str, cfg: dict) -> bool:
 # this HTML as-is so there is exactly one copy of the rules anywhere.
 
 GUIDE_HTML = """
-<h2>Naming &amp; Folders: how files move through the tool</h2>
+<h2>How the tool works</h2>
+<ol>
+  <li><b>Pick your folder.</b> On <i>Edit photos</i>, press <i>Change</i> next to
+  "Photos to edit" and choose the folder where you keep the Neuroviz photos.
+  Subfolders are included, so keep your folders exactly as you like them.</li>
+  <li><b>It edits every photo</b>, folder by folder, in name order, whatever the
+  photos are called. A photo whose finished version is already there is left
+  alone.</li>
+  <li><b>Finished photos land next to the original</b> (1024 &times; 1024 webp, for
+  Shopify), plus a <code>Meta</code> and an <code>Instagram</code> size in
+  subfolders. Prefer them all in one place? Choose <i>One separate folder</i>:
+  it copies your subfolders there.</li>
+  <li><b>New photos start by themselves</b> while <i>Start new photos
+  automatically</i> is on: drop photos into the folder and they get done.</li>
+  <li><b>Needs your eyes</b> lists anything the tool wasn't sure about, with the
+  reason. Nothing is saved for those. Fix it by hand and press <i>Done, I fixed
+  it</i>, or press <i>Try again</i>.</li>
+</ol>
 
-<h3>The one rule that matters</h3>
-<p>Every file name starts with the product's <b>SKU, exactly as it appears in
-Shopify</b> (hyphens and dots included). Nothing else works without this.</p>
-<pre>{SKU}__raw__{number}.jpg</pre>
-<p>That is two underscores on each side of <code>raw</code>.</p>
-
-<p><b>Example:</b> a bangle with SKU <code>PGB27-22-091</code></p>
+<h3>File names</h3>
+<p>Any name works; the original is never changed or overwritten. The finished
+photo is named from it:</p>
 <ul>
-  <li><code>PGB27-22-091__raw__01.jpg</code>: what you drop in (Neuroviz output, before editing)</li>
-  <li><code>PGB27-22-091__shopify__01.webp</code>: finished, Shopify size (1024 × 1024 .webp)</li>
-  <li><code>PGB27-22-091__meta__01.jpg</code>: finished, Meta ad size</li>
-  <li><code>PGB27-22-091__instagram__01.jpg</code>: finished, Instagram size</li>
+  <li><code>RAW PGB21-26-091_1.webp</code> &rarr; <code>PGB21-26-091_1.webp</code></li>
+  <li><code>RAW Necklace new.png</code> &rarr; <code>Necklace new.webp</code></li>
+  <li><code>IMG_1234.jpg</code> &rarr; <code>IMG_1234 edited.webp</code></li>
 </ul>
-<p>If a product has more than one shot, number them <code>01</code>, <code>02</code>, <code>03</code>…</p>
-<p>The team's usual raw names work too, no renaming needed:
-<code>RAW PGB27-22-091_1.webp</code>, <code>RAW PGB27-22-091_2.webp</code>…</p>
+<p>Names like <code>RAW PGB21-26-091_1</code> (the SKU exactly as in Shopify,
+then the shot number) also let the tool double-check the result against the
+catalogue photo of the same shot.</p>
+<p>A finished photo is recognised by sitting next to its original. One on its
+own (its original renamed or moved away) is edited like any other photo and
+saved with <code>edited</code> added; delete that copy if you don't need it.</p>
 
-<h3>Folders</h3>
-<p>All inside the <b>ParakkatImageEditor</b> folder in your home folder.</p>
-<table>
-  <tr><th>Folder</th><th>What goes in it</th></tr>
-  <tr><td><code>incoming</code></td><td>Drop raw Neuroviz output here, named as above, then press <i>Scan incoming folder</i> and <i>Run batch</i>.</td></tr>
-  <tr><td><code>catalogue_masters</code></td><td>Your finished photo of the same shot, named the way you already name them: <code>PGB27-22-091_1.webp</code> for shot 1, <code>_2</code> for shot 2… (a photo named with just the SKU counts as shot 1). Used to catch mistakes. Without one, a photo is still processed but cannot be double-checked.</td></tr>
-  <tr><td><code>output</code></td><td>Finished, ready-to-use images land here automatically, sorted into <code>shopify</code>, <code>meta</code> and <code>instagram</code>.</td></tr>
-  <tr><td><code>exceptions</code></td><td>A copy of every photo the tool wasn't sure about. The <i>Exceptions</i> tab says why. These need your eyes and are not exported.</td></tr>
-</table>
+<h3>To have a photo redone</h3>
+<p>Delete its finished photo (e.g. <code>PGB21-26-091_1.webp</code>). The tool
+sees the raw has no finished photo and does it again.</p>
 
-<h3>Why this matters</h3>
-<p>Without the SKU in the file name, the tool can't tell which catalogue photo
-to check against or how to name the finished files. A misnamed file is never
-guessed at: it goes to Exceptions with a note saying what's wrong. Rename it
-in <code>incoming</code> and scan again.</p>
+<h3>Double-checking (optional)</h3>
+<p>In <i>Settings</i>, point "Double-check against" at a folder of finished
+catalogue photos named like <code>PGB21-26-091_1.webp</code>. Each result is
+then compared with the same shot there, to catch a wrong product or a missing
+piece.</p>
 """

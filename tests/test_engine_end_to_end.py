@@ -99,18 +99,12 @@ def test_full_pipeline_per_sku(sku, tmp_path):
     assert fid.good_matches >= 0  # smoke check: must not throw; real threshold tuned on real data
 
     out_root = tmp_path / "output"
-    written = export.export_all(retouch_result.image, sku, "01", out_root, CFG)
+    written = export.export_all(retouch_result.image, f"{sku}_1", out_root, CFG)
     assert len(written) == len(CFG["export_sizes"])
-    for p in written:
-        assert p.exists()
+    for p, spec in zip(written, CFG["export_sizes"].values()):
+        assert p == out_root / spec["folder"] / f"{sku}_1.{spec['format']}"
         img = cv2.imread(str(p))
-        assert img is not None
-        stage = p.parent.name
-        expected_w, expected_h = CFG["export_sizes"][stage]["size"]
-        assert img.shape[1] == expected_w
-        assert img.shape[0] == expected_h
-        # File must be named per convention.
-        assert naming.is_valid(p.name, CFG)
+        assert img is not None and (img.shape[1], img.shape[0]) == tuple(spec["size"])
 
 
 def test_fidelity_check_rejects_mismatched_product():
@@ -143,7 +137,7 @@ def test_black_background_two_piece_product():
     from image_engine.export import _fit_to_size, BACKGROUNDS  # noqa: F401
     import tempfile
     with tempfile.TemporaryDirectory() as d:
-        for p in export.export_all(r.image, "PGST284-07", "01", Path(d), CFG):
+        for p in export.export_all(r.image, "PGST284-07_1", Path(d), CFG):
             img = cv2.imread(str(p))
             assert img[:5, :5].max() < 8, f"{p.name}: padding must match the black backdrop"
 
@@ -205,7 +199,24 @@ def test_team_raw_names_and_webp_are_accepted(tmp_path):
     assert naming.parse_filename("PGB21-26-091_1.webp", CFG) is None, "a finished file is not a raw"
 
     cfg = json.loads(json.dumps(CFG))
-    cfg["export_sizes"] = {"shopify": {"size": [512, 512], "format": "webp", "quality": 90}}
+    cfg["export_sizes"] = {"shopify": {"size": [512, 512], "format": "webp", "quality": 90, "folder": ""}}
     img = make_product_image(rotation_deg=0, shape="chain", background=0)
-    (out,) = export.export_all(img, "PGB21-26-091", "03", tmp_path, cfg)
-    assert out.name == "PGB21-26-091__shopify__03.webp" and cv2.imread(str(out)).shape == (512, 512, 3)
+    (out,) = export.export_all(img, naming.output_stem("RAW PGB21-26-091_03.webp", cfg), tmp_path, cfg)
+    assert out.name == "PGB21-26-091_3.webp" and cv2.imread(str(out)).shape == (512, 512, 3)
+
+
+def test_any_name_gets_a_finished_name_that_never_overwrites_the_original():
+    cases = {
+        "RAW PGB21-26-091_1.webp": "PGB21-26-091_1",
+        "raw-PGB21-26-091_02.jpg": "PGB21-26-091_2",
+        "PGB21-26-091__raw__03.jpg": "PGB21-26-091_3",
+        "RAW Necklace new.png": "Necklace new",
+        "Necklace new raw.png": "Necklace new",
+        "RAW PGB21 26 091 (1).webp": "PGB21 26 091 (1)",
+        "IMG_1234.jpg": "IMG_1234 edited",
+        "PGB21-26-091_1.webp": "PGB21-26-091_1 edited",
+        "RAW.jpg": "RAW edited",
+        "Rawhide bangle.jpg": "Rawhide bangle edited",
+    }
+    for name, want in cases.items():
+        assert naming.output_stem(name, CFG) == want, name

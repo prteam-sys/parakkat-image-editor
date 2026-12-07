@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.0 — works in Sanal's own folders, any file names, new look (2026-12-07)
+
+- **Point it at your own folder.** No more incoming/output folders to copy
+  photos into: choose the folder the Neuroviz photos already live in.
+  Subfolders are included and the tool works through them in order
+  (folder, then name, so `_9` comes before `_10`).
+- **Any file name works.** In 0.2.0 a photo not named `RAW <SKU>_1` went
+  straight to Exceptions. Now every photo is edited; the name only picks the
+  finished photo's name (`RAW PGB21-26-091_1` → `PGB21-26-091_1.webp`,
+  `IMG_1234.jpg` → `IMG_1234 edited.webp`) and whether the result can be
+  double-checked against a catalogue photo. Photos 0.2.0 sent to Exceptions
+  for their name are picked up again after the update.
+- **Finished photos go next to the originals**, named the way Sanal names
+  them, with the Meta and Instagram sizes in `Meta/` and `Instagram/`
+  subfolders. Or choose *One separate folder*, which copies the subfolders.
+- **Already-finished photos are skipped**: a photo whose finished version
+  sits beside it (Sanal's own edit, or the tool's) is left alone, so pointing
+  the tool at a folder of old work changes nothing. Delete a finished photo
+  to have it redone.
+- **Starts by itself**: new photos dropped in the folder are picked up within
+  seconds (switchable). **Pause** finishes the photo in hand and stops.
+- **New screen**: live progress with time left, the queue in order, recent
+  results as thumbnails with a before/after view, and a *Needs your eyes*
+  tab with Try again / Done, I fixed it.
+
+Tested on copies of the 15 real raws: in Sanal's mixed raw + final folder,
+14 were recognised as already finished; renamed to 15 inaccurate names
+(`photo 1.webp`, `IMG_0042.webp`, `RAW PGB21-26-091 (2).webp`…), all 15 were
+edited, 0 exceptions.
+
 ## 0.2.0 — fixes from the first real-photo test, calibrated on Sanal's edits (2026-12-07)
 
 Tested on 16 real products from parakkatjewels.com (bangles, necklace sets,

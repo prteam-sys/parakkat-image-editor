@@ -1,7 +1,7 @@
 """
-Platform-size export. Takes the aligned+retouched master and produces every
-size listed in config.export_sizes, named and filed per naming.py -- no
-export is ever written with an ad-hoc name.
+Platform-size export. Takes the aligned+retouched photo and writes every
+size in config.export_sizes, each into its own subfolder of `dest_dir`
+("" = dest_dir itself), named as Sanal names finished photos (SKU_n).
 """
 
 from __future__ import annotations
@@ -11,15 +11,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import naming
 from .align import background_color
 
 BACKGROUNDS = {"white": (255, 255, 255), "black": (0, 0, 0)}
 
 
-def export_all(bgr: np.ndarray, sku: str, seq: str, output_root: Path, cfg: dict) -> list[Path]:
+def export_all(bgr: np.ndarray, stem: str, dest_dir: Path, cfg: dict) -> list[Path]:
     written: list[Path] = []
-    for stage, spec in cfg["export_sizes"].items():
+    for spec in cfg["export_sizes"].values():
         w, h = spec["size"]
         bg = spec.get("background", "auto")
         fmt = spec["format"]
@@ -29,10 +28,9 @@ def export_all(bgr: np.ndarray, sku: str, seq: str, output_root: Path, cfg: dict
         # stays black edge to edge in the taller Instagram size.
         fill = BACKGROUNDS.get(bg) or tuple(int(c) for c in background_color(bgr, cfg["alignment"]["background_sample_border_px"]))
         canvas = _fit_to_size(bgr, w, h, fill)
-        filename = naming.build_filename(sku, stage, seq, fmt)
-        out_dir = output_root / stage
+        out_dir = dest_dir / spec["folder"]
         out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / filename
+        out_path = out_dir / f"{stem}.{fmt.lower()}"
 
         if fmt.lower() in ("jpg", "jpeg"):
             ok, data = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, quality])

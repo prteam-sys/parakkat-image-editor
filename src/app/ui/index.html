@@ -2,202 +2,582 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Parakkat Image Editor</title>
 <style>
   :root {
-    --maroon: #6e1423;
-    --ink: #222;
-    --bg: #fafafa;
-    --border: #e2e2e2;
+    --bg: #0f0e0c; --panel: #181613; --panel-2: #211e19; --line: #2f2a22;
+    --text: #f4efe4; --muted: #a59d8c; --faint: #706958;
+    --gold: #d9b25f; --gold-2: #f1d48c; --gold-deep: #a97c2a;
+    --ok: #7cc896; --warn: #f0b65a; --bad: #ec7a6a;
+    --radius: 14px;
+    --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 10px 28px rgba(0,0,0,.35);
   }
   * { box-sizing: border-box; }
-  body { font-family: -apple-system, "Segoe UI", sans-serif; margin: 0; background: var(--bg); color: var(--ink); }
-  header { background: var(--maroon); color: white; padding: 14px 20px; font-size: 16px; font-weight: 600; }
-  nav { display: flex; border-bottom: 1px solid var(--border); background: white; }
-  nav button {
-    flex: none; padding: 12px 18px; border: none; background: none; cursor: pointer;
-    font-size: 13px; color: #555; border-bottom: 2px solid transparent;
+  [hidden] { display: none !important; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: radial-gradient(1100px 520px at 85% -12%, rgba(217,178,95,.11), transparent 60%), var(--bg);
+    color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none;
   }
-  nav button.active { color: var(--maroon); border-bottom-color: var(--maroon); font-weight: 600; }
-  .panel { display: none; padding: 20px; max-width: 760px; }
-  .panel.active { display: block; }
-  .row { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; }
-  button.primary {
-    background: var(--maroon); color: white; border: none; border-radius: 6px;
-    padding: 9px 16px; cursor: pointer; font-size: 13px;
+  .selectable, .guide, textarea, input[type=text] { user-select: text; -webkit-user-select: text; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 2px; }
+
+  /* ---- header ---- */
+  header.top {
+    position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 22px; padding: 14px 26px;
+    background: rgba(15,14,12,.84); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line);
   }
-  button.secondary {
-    background: white; border: 1px solid var(--border); border-radius: 6px;
-    padding: 9px 16px; cursor: pointer; font-size: 13px;
+  .brand { display: flex; align-items: center; gap: 11px; white-space: nowrap; }
+  .brand b { font-weight: 650; font-size: 15px; }
+  .brand .gold { background: linear-gradient(90deg, var(--gold-2), var(--gold)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .brand small { display: block; color: var(--muted); font-size: 10.5px; letter-spacing: .5px; text-transform: uppercase; }
+  nav.tabs { display: flex; gap: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 4px; }
+  nav.tabs button { border: 0; background: none; padding: 7px 15px; border-radius: 999px; color: var(--muted); display: flex; gap: 7px; align-items: center; }
+  nav.tabs button:hover { color: var(--text); }
+  nav.tabs button.active { background: var(--panel-2); color: var(--text); box-shadow: 0 0 0 1px var(--line) inset; }
+  .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--bad); color: #1d0d0a; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
+  .spacer { flex: 1; }
+  .chip { border: 1px solid rgba(217,178,95,.45); color: var(--gold-2); background: rgba(217,178,95,.08); border-radius: 999px; padding: 6px 13px; font-size: 12px; }
+
+  main { padding: 22px 26px 44px; max-width: 1240px; margin: 0 auto; }
+  section.tab { display: none; }
+  section.tab.active { display: block; animation: fade .25s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  /* ---- building blocks ---- */
+  .card { background: linear-gradient(180deg, var(--panel), #14120f); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); }
+  .label { font-size: 11px; letter-spacing: .7px; text-transform: uppercase; color: var(--muted); margin-bottom: 9px; display: flex; align-items: center; gap: 8px; }
+  .label svg { color: var(--gold); }
+  .path { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hint { color: var(--muted); font-size: 12.5px; margin-top: 5px; }
+  .hint b { color: var(--text); font-weight: 600; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .btn { border: 1px solid var(--line); background: var(--panel-2); padding: 8px 14px; border-radius: 10px; display: inline-flex; gap: 8px; align-items: center; transition: background .15s, border-color .15s, filter .15s; }
+  .btn:hover { border-color: #4b4335; background: #29251f; }
+  .btn.primary { border: 0; background: linear-gradient(180deg, var(--gold-2), var(--gold)); color: #1b1408; font-weight: 650; box-shadow: 0 6px 18px rgba(217,178,95,.22); }
+  .btn.primary:hover { filter: brightness(1.06); }
+  .btn.big { padding: 12px 24px; font-size: 15px; border-radius: 12px; }
+  .btn.ghost { background: none; }
+  .btn.ok { color: var(--ok); }
+  .btn:disabled { opacity: .45; cursor: default; filter: none; }
+  .muted { color: var(--muted); }
+
+  .switch { display: inline-flex; gap: 10px; align-items: center; cursor: pointer; margin-top: 16px; }
+  .switch input { appearance: none; -webkit-appearance: none; width: 38px; height: 22px; border-radius: 999px; background: var(--line); position: relative; transition: background .2s; cursor: pointer; margin: 0; flex: none; }
+  .switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #cfc7b5; transition: left .2s, background .2s; }
+  .switch input:checked { background: var(--gold); }
+  .switch input:checked::after { left: 19px; background: #1b1408; }
+
+  .segmented { display: inline-flex; background: var(--bg); border: 1px solid var(--line); border-radius: 11px; padding: 3px; }
+  .segmented button { border: 0; background: none; padding: 7px 13px; border-radius: 8px; color: var(--muted); }
+  .segmented button.on { background: var(--panel-2); color: var(--text); box-shadow: 0 0 0 1px var(--line) inset; }
+
+  /* ---- hero ---- */
+  .hero { display: flex; gap: 28px; align-items: center; margin-top: 16px; padding: 24px 28px; }
+  .ring { width: 124px; height: 124px; flex: none; position: relative; }
+  .ring > svg { transform: rotate(-90deg); display: block; }
+  .ring .bar { transition: stroke-dashoffset .7s ease; }
+  .ring .center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font-weight: 700; font-size: 24px; font-variant-numeric: tabular-nums; }
+  .ring .center small { display: block; font-size: 11px; color: var(--muted); font-weight: 500; }
+  .ring.spin > svg { animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 50% { filter: drop-shadow(0 0 10px rgba(217,178,95,.45)); } }
+  .hero h2 { margin: 0 0 4px; font-size: 23px; font-weight: 650; }
+  .hero p { margin: 0; color: var(--muted); }
+  .hero .now { margin-top: 6px; font-size: 12.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 640px; }
+
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-top: 16px; }
+  .stat { padding: 14px 16px; }
+  .stat .n { font-size: 25px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat .t { color: var(--muted); font-size: 12px; }
+  .stat.done .n { color: var(--ok); }
+  .stat.eyes .n { color: var(--bad); }
+  .stat.eyes { cursor: pointer; }
+
+  .cols { display: grid; grid-template-columns: minmax(300px, 1fr) 1.6fr; gap: 16px; margin-top: 16px; }
+  h3 { margin: 0 0 12px; font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+  h3 .count { color: var(--faint); font-weight: 500; }
+  .list { list-style: none; margin: 0; padding: 0; max-height: 440px; overflow: auto; }
+  .list li { display: flex; align-items: center; gap: 10px; padding: 9px 4px; border-bottom: 1px solid var(--line); }
+  .list li:last-child { border-bottom: 0; }
+  .list .num { width: 26px; color: var(--faint); font-variant-numeric: tabular-nums; text-align: right; flex: none; }
+  .list .name { flex: 1; min-width: 0; }
+  .list .name b { display: block; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .name span { color: var(--faint); font-size: 12px; }
+  .pill { font-size: 11px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .pill.working { color: #1b1408; border-color: transparent; background: linear-gradient(90deg, var(--gold), var(--gold-2), var(--gold)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; font-weight: 600; }
+  @keyframes shimmer { to { background-position: -200% 0; } }
+
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; max-height: 440px; overflow: auto; padding: 2px; }
+  .tile { background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; text-align: left; padding: 0; transition: transform .15s, border-color .15s; animation: fade .3s ease; }
+  .tile:hover { transform: translateY(-2px); border-color: var(--gold-deep); }
+  .tile img, .ph { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: linear-gradient(110deg, #0a0a09 40%, #171512 50%, #0a0a09 60%); background-size: 200% 100%; animation: shimmer 1.6s linear infinite; }
+  .tile img { animation: none; }
+  .tile .cap { padding: 7px 10px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .empty { display: grid; place-items: center; text-align: center; color: var(--faint); padding: 40px 10px; gap: 8px; }
+  .empty svg { color: var(--line); }
+
+  /* ---- needs your eyes ---- */
+  .intro { max-width: 720px; color: var(--muted); margin: 2px 0 18px; }
+  .eyes-list { display: grid; gap: 12px; }
+  .eye { display: grid; grid-template-columns: 128px 1fr; gap: 18px; align-items: center; }
+  .eye img, .eye .ph { width: 128px; height: 128px; border-radius: 10px; object-fit: cover; border: 1px solid var(--line); background-color: #000; }
+  .eye .file { font-weight: 600; font-size: 15px; }
+  .eye .where { color: var(--faint); font-size: 12px; }
+  .eye .why { color: var(--warn); margin: 6px 0 2px; }
+
+  /* ---- modal, toast ---- */
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.74); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 20; padding: 28px; animation: fade .2s ease; }
+  .sheet { width: min(1100px, 100%); max-height: 100%; overflow: auto; }
+  .sheet header { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .sheet header h3 { margin: 0; font-size: 16px; }
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .compare figure { margin: 0; background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .compare img, .compare .ph { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
+  .compare figcaption { padding: 9px 13px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+  .compare figcaption b { color: var(--text); font-weight: 600; }
+  .toast { position: fixed; right: 22px; bottom: 22px; background: var(--panel-2); border: 1px solid var(--line); padding: 11px 16px; border-radius: 12px; box-shadow: var(--shadow); opacity: 0; transform: translateY(8px); transition: opacity .25s, transform .25s; pointer-events: none; z-index: 30; }
+  .toast.show { opacity: 1; transform: none; }
+
+  /* ---- help, feedback, settings ---- */
+  .guide { max-width: 820px; line-height: 1.6; }
+  .guide h2 { font-size: 20px; margin: 4px 0 14px; }
+  .guide h3 { font-size: 15px; margin: 24px 0 6px; }
+  .guide ol { counter-reset: step; list-style: none; padding: 0; display: grid; gap: 10px; }
+  .guide ol li { counter-increment: step; position: relative; padding: 12px 14px 12px 54px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; }
+  .guide ol li::before { content: counter(step); position: absolute; left: 14px; top: 12px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(180deg, var(--gold-2), var(--gold)); color: #1b1408; font-weight: 700; font-size: 13px; }
+  .guide code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; background: #0b0a09; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; color: var(--gold-2); }
+  textarea, input[type=text] { width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; font: inherit; color: var(--text); background: #0d0c0a; }
+  textarea { min-height: 120px; resize: vertical; }
+  .stack { display: grid; gap: 16px; max-width: 820px; }
+
+  @media (max-width: 1040px) {
+    .grid-2, .cols { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: repeat(3, 1fr); }
+    nav.tabs button { padding: 7px 11px; }
   }
-  .counts { display: flex; gap: 16px; margin: 16px 0; }
-  .count-card { background: white; border: 1px solid var(--border); border-radius: 8px; padding: 12px 18px; min-width: 90px; }
-  .count-card .n { font-size: 22px; font-weight: 700; }
-  .count-card .label { font-size: 11px; color: #777; text-transform: uppercase; }
-  textarea { width: 100%; min-height: 90px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; font-family: inherit; font-size: 13px; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-  .guide { font-size: 13px; line-height: 1.5; background: white; padding: 4px 18px 18px; border-radius: 8px; border: 1px solid var(--border); }
-  .guide h2 { font-size: 17px; } .guide h3 { font-size: 14px; margin-top: 20px; }
-  .guide pre, .guide code { font-family: Menlo, Consolas, monospace; font-size: 12px; background: #f3f3f3; border-radius: 4px; padding: 1px 4px; }
-  .guide pre { padding: 8px 10px; }
-  .muted { color: #888; font-size: 12px; }
-  .status { font-size: 13px; margin: 4px 0 0; }
-  .status.running { color: var(--maroon); font-weight: 600; }
-  button:disabled { opacity: .5; cursor: default; }
 </style>
 </head>
 <body>
 
-<header>Parakkat Image Editor</header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f1d48c"/><stop offset="1" stop-color="#b8892f"/></linearGradient>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 9.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3v11m0 0 4-4m-4 4-4-4M4 15v3.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V15"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="i-gem" viewBox="0 0 24 24"><path fill="url(#gold)" d="M7 3h10l4 6-9 12L3 9z"/><path fill="#1b1408" opacity=".25" d="M3 9h18l-9 12z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" d="m4 17 5-5 4 4 3-3 4 4"/></symbol>
+  </defs>
+</svg>
 
-<nav>
-  <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
-  <button class="tab-btn" data-tab="exceptions">Exceptions</button>
-  <button class="tab-btn" data-tab="feedback">Feedback</button>
-  <button class="tab-btn" data-tab="naming">Naming &amp; Folders</button>
-  <button class="tab-btn" data-tab="settings">Settings / Update</button>
-</nav>
+<header class="top">
+  <div class="brand">
+    <svg width="30" height="30"><use href="#i-gem"/></svg>
+    <div><b><span class="gold">Parakkat</b></span> <b>Image Editor</b><small id="version-line">&nbsp;</small></div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="active" data-tab="edit">Edit photos</button>
+    <button data-tab="eyes">Needs your eyes <span class="badge" id="eyes-badge" hidden>0</span></button>
+    <button data-tab="help">Help</button>
+    <button data-tab="feedback">Feedback</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <div class="spacer"></div>
+  <button class="chip" id="update-chip" hidden onclick="openUpdate()">Update ready</button>
+</header>
 
-<div id="dashboard" class="panel active">
-  <div class="row">
-    <button class="primary" onclick="scanAndQueue()">Scan incoming folder</button>
-    <button class="secondary" id="run-btn" onclick="runBatch()">Run batch</button>
+<main>
+  <!-- ================= EDIT PHOTOS ================= -->
+  <section class="tab active" id="tab-edit">
+    <div class="grid-2">
+      <div class="card">
+        <div class="label"><svg width="16" height="16"><use href="#i-folder"/></svg>Photos to edit</div>
+        <div class="path selectable" id="src-path">…</div>
+        <div class="hint">Every photo in this folder and its subfolders, whatever it's called. Your folders stay as they are.</div>
+        <div class="row">
+          <button class="btn" onclick="chooseFolder('incoming_raw')">Change folder…</button>
+          <button class="btn ghost" onclick="openFolder('incoming_raw')">Open</button>
+        </div>
+        <label class="switch"><input type="checkbox" id="watch" onchange="setWatch(this.checked)"> Start new photos automatically</label>
+      </div>
+      <div class="card">
+        <div class="label"><svg width="16" height="16"><use href="#i-out"/></svg>Finished photos go</div>
+        <div class="segmented" role="radiogroup">
+          <button data-where="next_to_originals" onclick="setWhere(this.dataset.where)">Next to the originals</button>
+          <button data-where="separate_folder" onclick="setWhere(this.dataset.where)">One separate folder</button>
+        </div>
+        <div class="hint" id="where-hint"></div>
+        <div id="separate-row" hidden>
+          <div class="path selectable" id="out-path" style="margin-top:12px">…</div>
+          <div class="row">
+            <button class="btn" onclick="chooseFolder('output_root')">Change folder…</button>
+            <button class="btn ghost" onclick="openFolder('output_root')">Open</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card hero" aria-live="polite">
+      <div class="ring" id="ring">
+        <svg width="124" height="124" viewBox="0 0 124 124">
+          <circle cx="62" cy="62" r="54" fill="none" stroke="#2a251e" stroke-width="10"/>
+          <circle class="bar" id="ring-bar" cx="62" cy="62" r="54" fill="none" stroke="url(#gold)" stroke-width="10" stroke-linecap="round" stroke-dasharray="339.3" stroke-dashoffset="339.3"/>
+        </svg>
+        <div class="center" id="ring-center"></div>
+      </div>
+      <div style="flex:1;min-width:0">
+        <h2 id="hero-title">Getting ready…</h2>
+        <p id="hero-sub"></p>
+        <div class="now" id="hero-now"></div>
+        <div class="row" id="hero-actions"></div>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="card stat"><div class="n" id="n-waiting">0</div><div class="t">Waiting</div></div>
+      <div class="card stat"><div class="n" id="n-working">0</div><div class="t">Editing now</div></div>
+      <div class="card stat done"><div class="n" id="n-done">0</div><div class="t">Finished by the tool</div></div>
+      <div class="card stat eyes" onclick="showTab('eyes')" title="See them"><div class="n" id="n-eyes">0</div><div class="t">Need your eyes</div></div>
+      <div class="card stat"><div class="n" id="n-already">0</div><div class="t">Already finished, skipped</div></div>
+    </div>
+
+    <div class="cols">
+      <div class="card">
+        <h3>Up next <span class="count" id="queue-count"></span></h3>
+        <ol class="list" id="queue-list"></ol>
+      </div>
+      <div class="card">
+        <h3>Recently finished <span class="count">· click a photo to compare with the raw</span></h3>
+        <div class="gallery" id="gallery"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= NEEDS YOUR EYES ================= -->
+  <section class="tab" id="tab-eyes">
+    <p class="intro">The tool wasn't sure about these, so it <b>didn't save anything</b> for them. Look at each one:
+      fix it by hand and press <b>Done, I fixed it</b>, or press <b>Try again</b>.</p>
+    <div class="eyes-list" id="eyes-list"></div>
+  </section>
+
+  <!-- ================= HELP ================= -->
+  <section class="tab" id="tab-help">
+    <div class="card guide selectable" id="guide">Loading…</div>
+  </section>
+
+  <!-- ================= FEEDBACK ================= -->
+  <section class="tab" id="tab-feedback">
+    <div class="stack">
+      <div class="card">
+        <div class="label">Tell us what to improve</div>
+        <p class="muted" style="margin-top:0">Plain words are perfect, e.g. "the reflection is too dark on the idols" or "rings come out too big".</p>
+        <textarea id="fb-text" placeholder="What looked wrong?"></textarea>
+        <div class="row">
+          <input type="text" id="fb-sku" placeholder="SKU (optional)" style="max-width:240px">
+          <button class="btn primary" onclick="sendFeedback()">Send</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">Something broke?</div>
+        <p class="muted" style="margin-top:0">This packs the tool's log into one file and shows it in Finder, ready to send on WhatsApp.</p>
+        <button class="btn" onclick="shareLogs()">Share logs</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SETTINGS ================= -->
+  <section class="tab" id="tab-settings">
+    <div class="stack">
+      <div class="card">
+        <div class="label"><svg width="16" height="16"><use href="#i-eye"/></svg>Double-check against (optional)</div>
+        <div class="path selectable" id="cat-path">…</div>
+        <div class="hint">A folder of finished catalogue photos named like <b>PGB21-26-091_1.webp</b>. Each result is compared with the same shot there, to catch a wrong product or a missing piece.</div>
+        <div class="row">
+          <button class="btn" onclick="chooseFolder('catalogue_masters')">Change folder…</button>
+          <button class="btn ghost" onclick="openFolder('catalogue_masters')">Open</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">Updates</div>
+        <p style="margin:0">You're on version <b id="version">…</b></p>
+        <div class="row">
+          <button class="btn" onclick="checkUpdate()">Check for updates</button>
+          <button class="btn primary" id="download-btn" hidden onclick="openUpdate()">Download the update</button>
+          <span class="muted" id="update-result"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal" hidden onclick="if (event.target === this) closeModal()">
+  <div class="card sheet" role="dialog" aria-modal="true" aria-labelledby="cmp-title">
+    <header>
+      <h3 id="cmp-title"></h3>
+      <div class="spacer"></div>
+      <button class="btn" id="cmp-open">Open photo</button>
+      <button class="btn" id="cmp-show">Show in Finder</button>
+      <button class="btn ghost" onclick="closeModal()" aria-label="Close">Close</button>
+    </header>
+    <div class="compare">
+      <figure><div class="ph" id="cmp-before"></div><figcaption><b>Before</b> · the Neuroviz raw</figcaption></figure>
+      <figure><div class="ph" id="cmp-after"></div><figcaption><b>After</b> · <span id="cmp-after-name"></span></figcaption></figure>
+    </div>
+    <p class="muted" id="cmp-check" style="margin:12px 2px 0"></p>
   </div>
-  <p class="status" id="status">Loading…</p>
-  <div class="counts" id="counts"></div>
-  <div class="row">
-    <button class="secondary" onclick="openFolder('incoming_raw')">Open incoming folder</button>
-    <button class="secondary" onclick="openFolder('output_root')">Open finished photos</button>
-    <button class="secondary" onclick="openFolder('exceptions')">Open exceptions folder</button>
-  </div>
-  <p class="muted">Processing runs in the background. If the app is closed mid-batch, unfinished photos are picked up again the next time you press Run batch.</p>
 </div>
 
-<div id="exceptions" class="panel">
-  <p class="muted">Every photo the tool wasn't sure about lands here instead of shipping silently. A copy of each is in the exceptions folder; these are not exported.</p>
-  <table id="exceptions-table"><thead><tr><th>When</th><th>SKU</th><th>Why</th><th>File</th></tr></thead><tbody></tbody></table>
-</div>
-
-<div id="feedback" class="panel">
-  <p class="muted">Describe what's wrong in plain language — this gets reviewed to tune the tool's settings.</p>
-  <textarea id="feedback-text" placeholder="e.g. The blacks are still too crushed on the resin idol shots"></textarea>
-  <div class="row" style="margin-top:10px">
-    <input id="feedback-sku" placeholder="SKU (optional)" style="padding:8px;border:1px solid var(--border);border-radius:6px;">
-    <button class="primary" onclick="submitFeedback()">Submit</button>
-    <span class="muted" id="feedback-result"></span>
-  </div>
-  <div class="row" style="margin-top: 24px; border-top:1px solid var(--border); padding-top:16px;">
-    <button class="secondary" onclick="shareLogs()">Share logs</button>
-    <span class="muted" id="share-result"></span>
-  </div>
-</div>
-
-<div id="naming" class="panel">
-  <div class="guide" id="naming-guide">Loading…</div>
-</div>
-
-<div id="settings" class="panel">
-  <p>You're on version <b id="version">…</b></p>
-  <div class="row">
-    <button class="secondary" onclick="checkUpdate()">Check for update</button>
-    <button class="primary" id="download-btn" style="display:none" onclick="pywebview.api.open_update_page()">Download update</button>
-    <span id="update-result" class="muted"></span>
-  </div>
-</div>
+<div class="toast" id="toast" role="status"></div>
 
 <script>
-document.querySelectorAll('.tab-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById(btn.dataset.tab).classList.add('active');
-    if (btn.dataset.tab === 'naming') loadNamingGuide();
-    if (btn.dataset.tab === 'exceptions') loadExceptions();
-  });
-});
+const api = () => window.pywebview.api;
+const $ = (s) => document.querySelector(s);
+let state = null;
+const tiles = new Map();          // gallery tile per finished photo, so thumbnails load once
+const RING = 2 * Math.PI * 54;
 
-function renderStatus(st) {
-  const labels = {pending: 'Waiting', processing: 'Processing', done: 'Done', exception: 'Exceptions', failed: 'Failed'};
-  const el = document.getElementById('counts');
-  el.replaceChildren(...Object.entries(labels).map(([key, label]) => {
-    const card = document.createElement('div');
-    card.className = 'count-card';
-    card.innerHTML = '<div class="n"></div><div class="label"></div>';
-    card.querySelector('.n').textContent = st.counts[key] || 0;
-    card.querySelector('.label').textContent = label;
-    return card;
-  }));
-  const s = document.getElementById('status');
-  s.textContent = st.running ? 'Batch running…' : (st.counts.pending ? 'Photos waiting: press Run batch.' : 'Idle.');
-  s.className = 'status' + (st.running ? ' running' : '');
-  document.getElementById('run-btn').disabled = st.running;
-  document.getElementById('version').textContent = st.version;
+// Small DOM helper. Strings become text nodes, never HTML: names come from disk.
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat().filter((k) => k != null));
+  return el;
+}
+const icon = (id, size = 16) => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('width', size); s.setAttribute('height', size);
+  const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  u.setAttribute('href', '#' + id); s.append(u); return s;
+};
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function shortPath(p) {
+  const parts = (p || '').split(/[\\/]/).filter(Boolean);
+  return parts.length > 3 ? '… / ' + parts.slice(-3).join(' / ') : parts.join(' / ');
+}
+const folderName = (p) => (p || '').split(/[\\/]/).filter(Boolean).pop() || p;
+function eta(sec) {
+  if (sec == null) return 'working out the time left';
+  if (sec < 60) return 'under a minute left';
+  const m = Math.round(sec / 60);
+  return m < 60 ? `about ${m} min left` : `about ${Math.floor(m / 60)} h ${m % 60} min left`;
+}
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
-async function refreshStatus() {
-  renderStatus(await pywebview.api.get_status());
+// ---------------- tabs ----------------
+function showTab(name) {
+  document.querySelectorAll('nav.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('section.tab').forEach((s) => s.classList.toggle('active', s.id === 'tab-' + name));
+  if (name === 'help' && !showTab.guide) api().get_naming_guide().then((g) => { $('#guide').innerHTML = g; showTab.guide = true; });
 }
-async function scanAndQueue() {
-  const r = await pywebview.api.scan_and_queue();
-  renderStatus(r);
-  document.getElementById('status').textContent = `Found ${r.queued_new} new photo(s).` + (r.counts.pending ? ' Press Run batch.' : '');
-}
-async function runBatch() {
-  const r = await pywebview.api.run_batch_now();
-  if (!r.started) alertStatus(r.reason);
-  refreshStatus();
-}
-function alertStatus(msg) { document.getElementById('status').textContent = msg; }
-async function openFolder(name) { await pywebview.api.open_folder(name); }
+document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
-async function submitFeedback() {
-  const message = document.getElementById('feedback-text').value;
-  const sku = document.getElementById('feedback-sku').value || null;
-  if (!message.trim()) return;
-  await pywebview.api.submit_feedback(message, sku);
-  document.getElementById('feedback-text').value = '';
-  document.getElementById('feedback-sku').value = '';
-  document.getElementById('feedback-result').textContent = 'Thanks, saved.';
+// ---------------- state ----------------
+function render(st) {
+  state = st;
+  const c = st.counts, pending = c.pending || 0, working = c.processing || 0;
+  const eyes = (c.exception || 0) + (c.failed || 0);
+  $('#version-line').textContent = 'Version ' + st.version;
+  $('#version').textContent = st.version;
+  $('#src-path').textContent = shortPath(st.folders.incoming_raw); $('#src-path').title = st.folders.incoming_raw;
+  $('#out-path').textContent = shortPath(st.folders.output_root); $('#out-path').title = st.folders.output_root;
+  $('#cat-path').textContent = shortPath(st.folders.catalogue_masters); $('#cat-path').title = st.folders.catalogue_masters;
+  $('#watch').checked = st.watch_folder;
+  document.querySelectorAll('.segmented button').forEach((b) => b.classList.toggle('on', b.dataset.where === st.output_location));
+  const sep = st.output_location === 'separate_folder';
+  $('#separate-row').hidden = !sep;
+  $('#where-hint').textContent = sep
+    ? 'All finished photos in one folder, in the same subfolders as the raws.'
+    : 'Saved beside each original (RAW PGB21-26-091_1 becomes PGB21-26-091_1.webp), with Meta and Instagram sizes in subfolders.';
+
+  $('#n-waiting').textContent = pending;
+  $('#n-working').textContent = working;
+  $('#n-done').textContent = c.done || 0;
+  $('#n-eyes').textContent = eyes;
+  $('#n-already').textContent = st.last_scan.already_finished || 0;
+  $('#eyes-badge').textContent = eyes; $('#eyes-badge').hidden = !eyes;
+  $('#update-chip').hidden = !(st.update && st.update.update_available);
+  renderHero(st, pending, working);
 }
-async function shareLogs() {
-  const r = await pywebview.api.share_logs();
-  document.getElementById('share-result').textContent = 'Saved (folder opened): ' + r.path;
+
+function setRing(frac, centre, spin) {
+  $('#ring-bar').style.strokeDashoffset = RING * (1 - Math.max(0, Math.min(1, frac)));
+  $('#ring').classList.toggle('spin', !!spin);
+  $('#ring-center').replaceChildren(...centre);
 }
-async function loadNamingGuide() {
-  document.getElementById('naming-guide').innerHTML = await pywebview.api.get_naming_guide();
-}
-async function loadExceptions() {
-  const rows = await pywebview.api.list_exceptions(200);
-  const tbody = document.querySelector('#exceptions-table tbody');
-  tbody.replaceChildren(...rows.reverse().map(r => {
-    const tr = document.createElement('tr');
-    for (const v of [new Date(r.ts * 1000).toLocaleString(), r.sku || '', r.reason, (r.file || '').split(/[\\/]/).pop()]) {
-      const td = document.createElement('td');
-      td.textContent = v;  // text, never HTML: file names come from disk
-      tr.appendChild(td);
+
+function renderHero(st, pending, working) {
+  const title = $('#hero-title'), sub = $('#hero-sub'), now = $('#hero-now'), actions = $('#hero-actions');
+  now.textContent = '';
+  const folder = folderName(st.folders.incoming_raw);
+  if (st.running) {
+    const p = st.progress || { done: 0, total: pending + working, eta_sec: null, current: [] };
+    setRing(p.total ? p.done / p.total : 0, [h('div', {}, `${p.done}/${p.total}`, h('small', {}, 'done'))], true);
+    if (st.pausing) {
+      title.textContent = 'Pausing…';
+      sub.textContent = 'Finishing the photo in hand, then stopping.';
+      actions.replaceChildren();
+    } else {
+      title.textContent = 'Editing your photos';
+      sub.textContent = `${plural(p.total - p.done, 'photo', 'photos')} to go · ${eta(p.eta_sec)}`;
+      now.textContent = p.current.length ? 'Now: ' + p.current.join(', ') : '';
+      actions.replaceChildren(h('button', { class: 'btn', onclick: pause }, icon('i-pause'), 'Pause'));
     }
-    return tr;
+    return;
+  }
+  if (pending) {
+    setRing(0, [h('div', {}, String(pending), h('small', {}, 'waiting'))]);
+    title.textContent = st.paused ? 'Paused' : `${plural(pending, 'photo', 'photos')} ready to edit`;
+    sub.textContent = st.paused ? `${plural(pending, 'photo is', 'photos are')} waiting in ${folder}.` : `From ${folder}, in folder and name order.`;
+    actions.replaceChildren(h('button', { class: 'btn primary big', onclick: start }, icon('i-play', 18), st.paused ? 'Continue' : 'Start editing'));
+    return;
+  }
+  setRing(1, [icon('i-check', 44)]);
+  title.textContent = 'All caught up';
+  const s = st.last_scan;
+  sub.textContent = st.watch_folder
+    ? `Watching ${folder}: new photos start by themselves.`
+    : `Add photos to ${folder}, then press Check folder.`;
+  actions.replaceChildren(
+    h('button', { class: 'btn', onclick: checkNow }, icon('i-refresh'), 'Check folder now'),
+    h('button', { class: 'btn ghost', onclick: () => openFolder('incoming_raw') }, 'Open folder'),
+  );
+}
+
+// ---------------- job lists ----------------
+function renderJobs(j) {
+  const q = $('#queue-list');
+  $('#queue-count').textContent = j.queue.length ? `· ${j.queue.length}${j.queue.length === 200 ? '+' : ''}` : '';
+  if (!j.queue.length) {
+    q.replaceChildren(h('li', { class: 'empty' }, icon('i-check', 34), 'Nothing waiting'));
+  } else {
+    q.replaceChildren(...j.queue.slice(0, 80).map((job, i) => h('li', {},
+      h('span', { class: 'num' }, String(i + 1)),
+      h('div', { class: 'name' }, h('b', { title: job.path }, job.name), job.folder ? h('span', {}, job.folder) : null),
+      job.status === 'processing' ? h('span', { class: 'pill working' }, 'Editing') : h('span', { class: 'pill' }, 'Waiting'),
+    )));
+  }
+
+  const g = $('#gallery');
+  if (!j.recent.length) {
+    g.replaceChildren(h('div', { class: 'empty', style: 'grid-column:1/-1' }, icon('i-image', 40), 'Finished photos will appear here'));
+  } else {
+    g.replaceChildren(...j.recent.map((job) => {
+      const key = job.path + '|' + job.finished_at;
+      if (!tiles.has(key)) {
+        const ph = h('div', { class: 'ph' });
+        const tile = h('button', { class: 'tile', title: job.path, onclick: () => openCompare(job.path) },
+          ph, h('div', { class: 'cap' }, job.finished_name || job.name));
+        api().thumb(job.path, 'finished', 260).then((src) => { if (src) ph.replaceWith(h('img', { src, alt: job.finished_name || job.name })); });
+        tiles.set(key, tile);
+      }
+      return tiles.get(key);
+    }));
+  }
+  renderEyes(j.needs_eyes);
+}
+
+function renderEyes(items) {
+  const list = $('#eyes-list');
+  const key = items.map((i) => i.path + i.status).join('|');
+  if (renderEyes.key === key) return;  // unchanged: don't reload thumbnails
+  renderEyes.key = key;
+  if (!items.length) {
+    list.replaceChildren(h('div', { class: 'card empty' }, icon('i-check', 40), 'Nothing needs your eyes right now.'));
+    return;
+  }
+  list.replaceChildren(...items.map((job) => {
+    const ph = h('div', { class: 'ph' });
+    api().thumb(job.path, 'raw', 260).then((src) => { if (src) ph.replaceWith(h('img', { src, alt: job.name })); });
+    return h('div', { class: 'card eye' }, ph, h('div', {},
+      h('div', { class: 'file' }, job.name),
+      h('div', { class: 'where' }, job.folder || folderName(state && state.folders.incoming_raw)),
+      h('div', { class: 'why' }, job.reason || 'The tool stopped on this photo.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: () => api().open_photo(job.path, 'raw') }, 'Open photo'),
+        h('button', { class: 'btn', onclick: () => api().show_in_finder(job.path, 'raw') }, 'Show in Finder'),
+        h('button', { class: 'btn', onclick: () => act(api().retry(job.path), 'Back in the queue') }, icon('i-refresh'), 'Try again'),
+        h('button', { class: 'btn ok', onclick: () => act(api().mark_handled(job.path), 'Marked as fixed') }, icon('i-check'), 'Done, I fixed it'),
+      )));
   }));
-  if (!rows.length) tbody.innerHTML = '<tr><td colspan="4" class="muted">Nothing here.</td></tr>';
 }
+
+// ---------------- compare ----------------
+async function openCompare(path) {
+  $('#cmp-title').textContent = path.split(/[\\/]/).pop();
+  for (const id of ['#cmp-before', '#cmp-after']) $(id).replaceWith(h('div', { class: 'ph', id: id.slice(1) }));
+  $('#cmp-after-name').textContent = ''; $('#cmp-check').textContent = '';
+  $('#cmp-open').onclick = () => api().open_photo(path, 'finished');
+  $('#cmp-show').onclick = () => api().show_in_finder(path, 'finished');
+  $('#modal').hidden = false;
+  const r = await api().compare(path);
+  if (r.before) $('#cmp-before').replaceWith(h('img', { src: r.before, id: 'cmp-before', alt: 'Before' }));
+  if (r.after) $('#cmp-after').replaceWith(h('img', { src: r.after, id: 'cmp-after', alt: 'After' }));
+  $('#cmp-after-name').textContent = r.finished_name;
+  $('#cmp-check').textContent = r.fidelity
+    ? `Double-checked against the catalogue photo: same product, ${Math.round(r.fidelity.coverage * 100)}% of it covered.`
+    : 'No catalogue photo of this shot to double-check against.';
+}
+function closeModal() { $('#modal').hidden = true; }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+// ---------------- actions ----------------
+async function act(promise, msg) { const r = await promise; if (msg) toast(msg); refresh(); return r; }
+async function start() { const r = await api().start(); render(r); toast(r.started ? 'Started' : 'Nothing to start'); refresh(); }
+async function pause() { render(await api().pause()); toast('Pausing after the photo in hand'); }
+async function checkNow() {
+  const r = await api().check_now(); render(r);
+  const s = r.last_scan;
+  toast(s.new ? `Found ${plural(s.new, 'new photo', 'new photos')}` : 'No new photos found');
+  refresh();
+}
+async function chooseFolder(kind) { const before = state && state.folders[kind]; const r = await api().choose_folder(kind); render(r); if (r.folders[kind] !== before) toast('Folder changed'); refresh(); }
+async function openFolder(kind) { await api().open_folder(kind); }
+async function setWhere(where) { render(await api().set_output_location(where)); toast(where === 'separate_folder' ? 'Finished photos go to one folder' : 'Finished photos go next to the originals'); }
+async function setWatch(on) { render(await api().set_watch(on)); toast(on ? 'New photos will start by themselves' : 'Automatic start is off'); }
+async function sendFeedback() {
+  const msg = $('#fb-text').value.trim(); if (!msg) return;
+  await api().submit_feedback(msg, $('#fb-sku').value.trim() || null);
+  $('#fb-text').value = ''; $('#fb-sku').value = ''; toast('Thanks, saved');
+}
+async function shareLogs() { await api().share_logs(); toast('Log file ready in Finder'); }
 async function checkUpdate() {
-  const out = document.getElementById('update-result');
-  out.textContent = 'Checking…';
-  const r = await pywebview.api.check_update();
-  document.getElementById('download-btn').style.display = r.ok && r.update_available ? '' : 'none';
-  out.textContent = !r.ok ? `Couldn't check: ${r.error}`
-    : r.update_available ? `Version ${r.latest_version} is available.` : `You're up to date (${r.current_version}).`;
+  $('#update-result').textContent = 'Checking…';
+  const r = await api().check_update();
+  $('#download-btn').hidden = !(r.ok && r.update_available);
+  $('#update-chip').hidden = !(r.ok && r.update_available);
+  $('#update-result').textContent = !r.ok ? `Couldn't check (${r.error})`
+    : r.update_available ? `Version ${r.latest_version} is ready.` : `You're up to date.`;
 }
+function openUpdate() { api().open_update_page(); }
 
-// pywebview injects its API after the page loads; wait for it, then keep the
-// dashboard live (every 2 s) so Sanal never has to press a Refresh button.
-window.addEventListener('pywebviewready', () => {
-  refreshStatus();
-  setInterval(() => { if (!document.hidden) refreshStatus(); }, 2000);
-});
+// ---------------- live refresh ----------------
+async function refresh() {
+  try {
+    render(await api().get_state());
+    renderJobs(await api().list_jobs());
+  } catch (e) { console.error(e); }
+}
+async function loop() {
+  await refresh();
+  setTimeout(loop, state && state.running ? 1500 : 4000);
+}
+window.addEventListener('pywebviewready', loop);
 </script>
-
 </body>
 </html>

@@ -1,6 +1,6 @@
 """
 Integration tests for the parts that don't fit test_engine_end_to_end.py:
-the job queue/state machine (crash-safety, resumability) and the one-time
+the folder scanner, the job queue/state machine (crash-safety, resumability) and the one-time
 raw<->final library-pairing script. Still synthetic data -- see that file's
 docstring for why.
 """
@@ -35,59 +35,80 @@ def fixtures():
     yield
 
 
-def test_watcher_enqueues_only_raw_files(tmp_path):
-    incoming = tmp_path / "incoming"
-    incoming.mkdir()
-    for f in FIXTURES_DIR.glob("*__raw__*.jpg"):
-        shutil.copy(f, incoming / f.name)
-    # a master file sitting in the same folder (shouldn't normally happen,
-    # but the watcher should still just enqueue every image it sees --
-    # correctness here is enforced later by naming.parse_filename, not by
-    # the watcher guessing what's a "real" raw file)
-    shutil.copy(FIXTURES_DIR / "PCH59_master.jpg", incoming / "PCH59_master.jpg")
+def _folders(tmp_path, incoming, **extra):
+    return {"incoming_raw": str(incoming), "catalogue_masters": str(tmp_path / "no_masters"),
+            "output_root": str(tmp_path / "output"), "job_state_db": str(tmp_path / "jobs.sqlite3"), **extra}
 
+
+def test_scanner_takes_every_photo_in_folder_order_and_skips_finished_ones(tmp_path):
+    """Sanal's own folders as they are: any name is edited, subfolders in
+    order (_9 before _10), his finished photos and ours are left alone."""
+    incoming = tmp_path / "Photos"
+    files = ["Shoot 2/RAW A-1_10.jpg", "Shoot 2/RAW A-1_9.jpg", "Shoot 1/IMG_1234.jpg",
+             "Shoot 1/RAW B-2_1.jpg", "Shoot 1/B-2_1.webp",  # Sanal already finished this one
+             "Shoot 1/Meta/B-2_1.jpg", "__MACOSX/Shoot 1/._IMG_1234.jpg", ".hidden.jpg", "notes.txt"]
+    for name in files:
+        (incoming / name).parent.mkdir(parents=True, exist_ok=True)
+        (incoming / name).write_bytes(b"x")
     db = JobStateDB(tmp_path / "jobs.sqlite3")
-    n = scan_once(incoming, db)
-    assert n == 4  # 3 raw + 1 master, all valid image files
-    counts = db.counts()
-    assert counts["pending"] == 4
 
-    # Re-scanning must not double-enqueue, and reports 0 NEW files.
-    n2 = scan_once(incoming, db)
-    assert n2 == 0
-    assert db.counts()["pending"] == 4
+    r = scan_once(incoming, db, CFG, _folders(tmp_path, incoming), settle_sec=0)
+    assert r == {"new": 3, "already_finished": 1, "ignored": 1}
+    assert [Path(j["path"]).relative_to(incoming).as_posix() for j in db.jobs(("pending",))] == [
+        "Shoot 1/IMG_1234.jpg", "Shoot 2/RAW A-1_9.jpg", "Shoot 2/RAW A-1_10.jpg"]
+    assert scan_once(incoming, db, CFG, _folders(tmp_path, incoming), settle_sec=0)["new"] == 0
+    # A file still being copied in waits for the next scan.
+    (incoming / "Shoot 3").mkdir()
+    (incoming / "Shoot 3" / "new.jpg").write_bytes(b"x")
+    assert scan_once(incoming, db, CFG, _folders(tmp_path, incoming), settle_sec=60)["new"] == 0
 
 
-def test_batch_run_routes_bad_filename_to_exception(tmp_path):
-    """The master file has no SKU__stage__seq naming -- the queue must route
-    it to 'exception', never crash the batch or silently misname an output."""
-    incoming = tmp_path / "incoming"
-    incoming.mkdir()
-    shutil.copy(FIXTURES_DIR / "PCH59_master.jpg", incoming / "PCH59_master.jpg")
-    shutil.copy(FIXTURES_DIR / "PCH59__raw__01.jpg", incoming / "PCH59__raw__01.jpg")
-
-    folders = {
-        "incoming_raw": str(incoming),
-        "catalogue_masters": str(FIXTURES_DIR),  # master files are named {sku}_master.jpg there
-        "output_root": str(tmp_path / "output"),
-        "job_state_db": str(tmp_path / "jobs.sqlite3"),
-    }
-    # fidelity check in process_one looks for {sku}.jpg under catalogue_masters,
-    # which doesn't match our fixture naming (_master suffix) -- that's fine,
-    # it's the "no master on file yet" path, not a failure.
-
+def test_any_name_is_edited_and_saved_next_to_the_original(tmp_path):
+    """Names never stop a photo: a camera-named file is edited like a RAW
+    one. Finished photos sit beside the originals; deleting one redoes it."""
+    incoming = tmp_path / "Photos"
+    shoot = incoming / "Shoot 1"
+    shoot.mkdir(parents=True)
+    shutil.copy(FIXTURES_DIR / "PCH59__raw__01.jpg", shoot / "RAW PCH59_1.jpg")
+    shutil.copy(FIXTURES_DIR / "PCH60__raw__01.jpg", shoot / "IMG_1234.jpg")
+    folders = _folders(tmp_path, incoming)
     db = JobStateDB(Path(folders["job_state_db"]))
-    scan_once(incoming, db)
-    counts = run_batch(Path(folders["job_state_db"]), CFG, folders)
 
-    assert counts.get("exception", 0) == 1, "the badly-named master file must land in exceptions"
-    assert counts.get("done", 0) == 1, "the properly-named raw file must process successfully"
+    assert scan_once(incoming, db, CFG, folders, settle_sec=0)["new"] == 2
+    assert run_batch(Path(folders["job_state_db"]), CFG, folders) == {"done": 2}
+    for stem in ("PCH59_1", "IMG_1234 edited"):
+        for spec in CFG["export_sizes"].values():
+            assert (shoot / spec["folder"] / f"{stem}.{spec['format']}").exists(), (stem, spec["folder"])
 
-    out_root = Path(folders["output_root"])
-    shopify_files = list((out_root / "shopify").glob("*"))
-    assert len(shopify_files) == 1
-    assert shopify_files[0].name == "PCH59__shopify__01." + CFG["export_sizes"]["shopify"]["format"]
+    assert scan_once(incoming, db, CFG, folders, settle_sec=0) == {"new": 0, "already_finished": 2, "ignored": 2}
+    (shoot / f"IMG_1234 edited.{CFG['export_sizes']['shopify']['format']}").unlink()
+    assert scan_once(incoming, db, CFG, folders, settle_sec=0)["new"] == 1
 
+
+def test_separate_folder_copies_the_subfolders(tmp_path):
+    incoming = tmp_path / "Photos"
+    (incoming / "Shoot 1").mkdir(parents=True)
+    shutil.copy(FIXTURES_DIR / "PCH59__raw__01.jpg", incoming / "Shoot 1" / "RAW PCH59_1.jpg")
+    folders = _folders(tmp_path, incoming)
+    cfg = json.loads(json.dumps(CFG))
+    cfg["output_location"] = "separate_folder"
+    db = JobStateDB(Path(folders["job_state_db"]))
+    scan_once(incoming, db, cfg, folders, settle_sec=0)
+    assert run_batch(Path(folders["job_state_db"]), cfg, folders) == {"done": 1}
+    assert (tmp_path / "output" / "Shoot 1" / f"PCH59_1.{cfg['export_sizes']['shopify']['format']}").exists()
+    assert sorted(p.name for p in (incoming / "Shoot 1").iterdir()) == ["RAW PCH59_1.jpg"]
+    assert scan_once(incoming, db, cfg, folders, settle_sec=0)["already_finished"] == 1
+
+
+def test_old_naming_exceptions_are_cleared_on_upgrade(tmp_path):
+    """0.2.0 sent badly named photos to exceptions; after the update they
+    must come back as new photos, not sit on Needs your eyes forever."""
+    db = JobStateDB(tmp_path / "jobs.sqlite3")
+    for p in ("/a/IMG_1.jpg", "/a/IMG_2.jpg"):
+        db.enqueue_if_new(p)
+    db.mark_exception("/a/IMG_1.jpg", None, "File name doesn't follow SKU__raw__01.jpg (see Naming & Folders)")
+    db.mark_exception("/a/IMG_2.jpg", None, "Unsure about the crop/alignment (confidence 0.4)")
+    assert [j["path"] for j in JobStateDB(tmp_path / "jobs.sqlite3").jobs(("exception",))] == ["/a/IMG_2.jpg"]
 
 def test_batch_is_resumable_after_simulated_crash(tmp_path):
     """Simulates a crash mid-batch: a job left in 'processing' must be picked
@@ -122,19 +143,12 @@ def test_batch_processes_each_photo_once_and_reports_exceptions(tmp_path):
     incoming.mkdir()
     for f in FIXTURES_DIR.glob("*__raw__*.jpg"):
         shutil.copy(f, incoming / f.name)
-    shutil.copy(FIXTURES_DIR / "PCH59__raw__01.jpg", incoming / "IMG_1234.jpg")  # misnamed
-    folders = {
-        "incoming_raw": str(incoming),
-        "catalogue_masters": str(tmp_path / "no_masters"),
-        "output_root": str(tmp_path / "output"),
-        "exceptions": str(tmp_path / "exceptions"),
-        "logs": str(tmp_path / "logs"),
-        "job_state_db": str(tmp_path / "jobs.sqlite3"),
-    }
+    (incoming / "broken.jpg").write_bytes(b"not an image")  # can't be opened
+    folders = _folders(tmp_path, incoming, exceptions=str(tmp_path / "exceptions"), logs=str(tmp_path / "logs"))
     cfg = json.loads(json.dumps(CFG))
     cfg["job_queue"]["max_parallel_workers"] = 4
     db = JobStateDB(Path(folders["job_state_db"]))
-    scan_once(incoming, db)
+    scan_once(incoming, db, cfg, folders, settle_sec=0)
     counts = run_batch(Path(folders["job_state_db"]), cfg, folders)
 
     assert counts.get("exception") == 1 and counts.get("done") == len(list(FIXTURES_DIR.glob("*__raw__*.jpg")))
@@ -144,7 +158,22 @@ def test_batch_processes_each_photo_once_and_reports_exceptions(tmp_path):
     from app import feedback_log
     logged = feedback_log.read_recent(Path(folders["logs"]))
     assert [e["type"] for e in logged] == ["exception"]
-    assert (tmp_path / "exceptions" / "IMG_1234.jpg").exists()
+    assert (tmp_path / "exceptions" / "broken.jpg").exists()
+
+    # Needs your eyes: Try again puts it back in the queue; Done takes it off the list.
+    broken = str(incoming / "broken.jpg")
+    assert db.retry(broken) and db.get(broken)["status"] == "pending"
+    db.mark_exception(broken, None, "x")
+    assert db.mark_handled(broken) and db.counts().get("exception") is None
+
+
+def test_pause_finishes_nothing_new(tmp_path):
+    import threading
+    db = JobStateDB(tmp_path / "jobs.sqlite3")
+    db.enqueue_if_new(str(FIXTURES_DIR / "PCH59__raw__01.jpg"))
+    stop = threading.Event()
+    stop.set()
+    assert run_batch(tmp_path / "jobs.sqlite3", CFG, _folders(tmp_path, FIXTURES_DIR), stop=stop) == {"pending": 1}
 
 
 def test_pair_library_matches_same_product_and_rejects_others(tmp_path):

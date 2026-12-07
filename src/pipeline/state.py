@@ -17,7 +17,7 @@ from typing import Iterator, Optional
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     path TEXT PRIMARY KEY,
-    status TEXT NOT NULL DEFAULT 'pending',  -- pending | processing | done | exception | failed
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | processing | done | exception | failed | handled
     attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
     claimed_at REAL,
@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
 """
+
+_COLS = "path, status, sku, last_error, result_json, finished_at"
+_KEYS = ("path", "status", "sku", "reason", "result_json", "finished_at")
 
 
 @dataclass
@@ -49,6 +52,9 @@ class JobStateDB:
         self.db_path = db_path
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            # Up to 0.2.0 a badly named photo was an exception. Names no longer
+            # stop a photo, so forget those: the next scan picks them up afresh.
+            conn.execute("DELETE FROM jobs WHERE status='exception' AND last_error LIKE 'File name doesn%'")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -122,3 +128,48 @@ class JobStateDB:
         with self._connect() as conn:
             cur = conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status")
             return dict(cur.fetchall())
+
+    def jobs(self, statuses: tuple[str, ...], limit: int = 300, newest_first: bool = False) -> list[dict]:
+        """Jobs in queue order (or most recently finished first)."""
+        order = "finished_at DESC" if newest_first else "rowid"
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT {_COLS} FROM jobs "
+                f"WHERE status IN ({','.join('?' * len(statuses))}) ORDER BY {order} LIMIT ?",
+                (*statuses, limit),
+            ).fetchall()
+        return [dict(zip(_KEYS, r)) for r in rows]
+
+    def get(self, path: str) -> Optional[dict]:
+        with self._connect() as conn:
+            r = conn.execute(f"SELECT {_COLS} FROM jobs WHERE path=?", (path,)).fetchone()
+        return dict(zip(_KEYS, r)) if r else None
+
+    def retry(self, path: str) -> bool:
+        """Back in the queue: an exception after a fix, or a finished photo deleted to be redone."""
+        with self._connect() as conn:
+            return conn.execute(
+                "UPDATE jobs SET status='pending', attempts=0, last_error=NULL, finished_at=NULL "
+                "WHERE path=? AND status IN ('exception', 'failed', 'done')", (path,),
+            ).rowcount == 1
+
+    def mark_handled(self, path: str) -> bool:
+        """Sanal fixed it by hand: off the Needs-your-eyes list."""
+        with self._connect() as conn:
+            return conn.execute(
+                "UPDATE jobs SET status='handled', finished_at=? WHERE path=? AND status IN ('exception', 'failed')",
+                (time.time(), path),
+            ).rowcount == 1
+
+    def drop_pending_outside(self, folder: Path) -> int:
+        """When Sanal switches folders, forget queued (never started) photos from the old one."""
+        stale = [j["path"] for j in self.jobs(("pending",), 1_000_000) if not Path(j["path"]).is_relative_to(folder)]
+        with self._connect() as conn:
+            conn.executemany("DELETE FROM jobs WHERE path=? AND status='pending'", [(p,) for p in stale])
+        return len(stale)
+
+    def finished_since(self, t: float) -> int:
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE finished_at >= ? AND status IN ('done', 'exception', 'failed')", (t,)
+            ).fetchone()[0]

@@ -1,34 +1,76 @@
 """
-Folder watcher. Polls the incoming-raw folder (polling, not OS file-events,
-deliberately -- it's dependency-free, survives Mac sleep/wake cleanly, and
-at this volume the overhead is irrelevant) and enqueues any new file into
-the job-state DB. Safe to call repeatedly; enqueue_if_new is a no-op for
-anything already known.
+Folder scanner. Sanal points the app at the folder he already keeps the
+Neuroviz photos in; this walks it, subfolders included, and queues every
+photo that has no finished version yet, in folder-then-name order (so a
+product's _1, _2, _3 run together and _10 comes after _9).
+
+File names never stop a photo. They are used only to tell an original from
+a finished photo: a photo is a finished one when another photo in the same
+folder would be saved under its name (Sanal's PGB21-26-091_1.webp beside
+RAW PGB21-26-091_1.webp, or our "IMG_1234 edited.webp" beside IMG_1234.jpg).
+
+Polling, not OS file events, deliberately: dependency-free, survives Mac
+sleep/wake, and at this volume the cost is nothing. Safe to call
+repeatedly; a photo already known to the job database is never queued twice.
 """
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
-from image_engine.naming import IMAGE_EXTENSIONS
+from image_engine.naming import EDITED_SUFFIX, IMAGE_EXTENSIONS, output_stem
+from pipeline.queue import finished_photo
 from pipeline.state import JobStateDB
 
 
-
-def scan_once(incoming_dir: Path, db: JobStateDB) -> int:
-    """Returns how many NEW files were queued (already-known files don't count)."""
-    if not incoming_dir.exists():
-        return 0
-    return sum(
-        db.enqueue_if_new(str(p))
-        for p in sorted(incoming_dir.iterdir())
-        if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS and not p.name.startswith(".")
-    )
+def _natural(p: Path):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(p).lower())]
 
 
-def watch_forever(incoming_dir: Path, db_path: Path, poll_interval_sec: int = 5):
-    db = JobStateDB(db_path)
-    while True:
-        scan_once(incoming_dir, db)
-        time.sleep(poll_interval_sec)
+def _images(source_dir: Path, cfg: dict, folders: dict) -> list[Path]:
+    """Every image under source_dir, minus Finder/zip leftovers and the
+    tool's own output folders (Meta/, Instagram/, or the separate folder)."""
+    ours = {s["folder"].lower() for s in cfg["export_sizes"].values() if s["folder"]}
+    out_root = Path(folders["output_root"]).expanduser() if cfg["output_location"] == "separate_folder" else None
+    found = []
+    for p in source_dir.rglob("*"):
+        rel = p.relative_to(source_dir).parts
+        if any(part.startswith(".") or part == "__MACOSX" for part in rel):
+            continue  # .DS_Store, ._name, __MACOSX/
+        if any(part.lower() in ours for part in rel[:-1]) or (out_root and p.is_relative_to(out_root)):
+            continue
+        if p.suffix.lower() in IMAGE_EXTENSIONS and p.is_file():
+            found.append(p)
+    return sorted(found, key=_natural)
+
+
+def scan_once(source_dir: Path, db: JobStateDB, cfg: dict, folders: dict, settle_sec: float = 5.0) -> dict:
+    """Returns {"new": queued now, "already_finished": originals whose
+    finished photo is already there (usually Sanal's own edit), "ignored":
+    the finished photos themselves}. A file touched in the last `settle_sec`
+    seconds is left for the next scan: it may still be copying in."""
+    out = {"new": 0, "already_finished": 0, "ignored": 0}
+    if not source_dir.is_dir():
+        return out
+    images = _images(source_dir, cfg, folders)
+    finished_names = {(p.parent, output_stem(p.name, cfg).lower()) for p in images}
+    now = time.time()
+    for p in images:
+        stem = p.stem.lower()
+        if (p.parent, stem) in finished_names or stem.endswith(EDITED_SUFFIX):
+            out["ignored"] += 1
+            continue
+        if finished_photo(p, cfg, folders) is not None:
+            out["already_finished"] += 1
+            continue
+        st = p.stat()
+        if now - max(st.st_mtime, st.st_ctime) < settle_sec:
+            continue
+        job = db.get(str(p))
+        if job is None:
+            out["new"] += db.enqueue_if_new(str(p))
+        elif job["status"] == "done":  # its finished photo was deleted: redo it
+            out["new"] += db.retry(str(p))
+    return out

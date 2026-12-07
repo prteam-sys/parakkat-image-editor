@@ -12,11 +12,13 @@ built .app so a bundle with a missing module or file never ships.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -28,7 +30,7 @@ if not getattr(sys, "frozen", False):
 from app import __version__, feedback_log  # noqa: E402
 from app.update_checker import check_for_update  # noqa: E402
 from image_engine.naming import GUIDE_HTML  # noqa: E402
-from pipeline.queue import run_batch  # noqa: E402
+from pipeline.queue import read_image, run_batch  # noqa: E402
 from pipeline.state import JobStateDB  # noqa: E402
 from pipeline.watcher import scan_once  # noqa: E402
 
@@ -39,6 +41,8 @@ CONFIG_LOCAL = APP_SUPPORT / "settings.local.json"
 CONFIG_DEFAULT = next(p for p in (HERE / "settings.default.json",
                                   HERE.parents[1] / "config" / "settings.default.json") if p.exists())
 UI_INDEX = HERE / "ui" / "index.html"
+WATCH_EVERY_SEC = 8
+CHOOSABLE_FOLDERS = ("incoming_raw", "output_root", "catalogue_masters")
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -60,6 +64,15 @@ def load_config() -> dict:
     return cfg
 
 
+def save_local(update: dict) -> None:
+    """Layer `update` into settings.local.json (Sanal's choices on this Mac)."""
+    current = json.loads(CONFIG_LOCAL.read_text(encoding="utf-8")) if CONFIG_LOCAL.exists() else {}
+    CONFIG_LOCAL.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_LOCAL.with_suffix(".tmp")
+    tmp.write_text(json.dumps(_deep_merge(current, update), indent=2), encoding="utf-8")
+    tmp.replace(CONFIG_LOCAL)
+
+
 def resolve_folders(cfg: dict) -> dict:
     folders = {k: str(Path(v).expanduser()) for k, v in cfg["folders"].items()}
     for k, p in folders.items():
@@ -68,55 +81,226 @@ def resolve_folders(cfg: dict) -> dict:
 
 
 def _reveal(path: str) -> None:
+    """Open a folder in Finder, or a photo in its default app."""
     if sys.platform == "darwin":
         subprocess.run(["open", path], check=False)
     elif os.name == "nt":
-        os.startfile(path)  # noqa: S606 -- local folder path from our own config
+        os.startfile(path)  # noqa: S606 -- a path from our own config or job list
     else:
         subprocess.run(["xdg-open", path], check=False)
 
 
+def _select_in_finder(path: str) -> None:
+    if sys.platform == "darwin":
+        subprocess.run(["open", "-R", path], check=False)
+    elif os.name == "nt":
+        subprocess.run(["explorer", "/select,", path], check=False)
+    else:
+        _reveal(str(Path(path).parent))
+
+
+def _data_url(path: Path, size: int) -> str | None:
+    img = read_image(path)
+    if img is None:
+        return None
+    import cv2
+    s = size / max(img.shape[:2])
+    if s < 1:
+        img = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode() if ok else None
+
+
 class Api:
-    """Exposed to the page's JS as `pywebview.api.<method>`."""
+    """Exposed to the page's JS as `pywebview.api.<method>`. Paths coming
+    back from the page are only ever looked up in the job database, never
+    opened as given."""
 
     def __init__(self):
+        self.window = None  # set by main() once the window exists
+        self._lock = threading.Lock()
+        self._batch: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._paused = False
+        self._batch_started = 0.0
+        self._last_scan = {"new": 0, "already_finished": 0, "ignored": 0, "at": 0.0}
+        self._update: dict | None = None
+        self._thumbs: dict = {}
+        self._reload()
+        threading.Thread(target=self._watch_loop, daemon=True).start()
+        threading.Thread(target=self._check_update_quietly, daemon=True).start()
+
+    def _reload(self):
         self.cfg = load_config()
         self.folders = resolve_folders(self.cfg)
         self.db = JobStateDB(Path(self.folders["job_state_db"]))
-        self._batch: threading.Thread | None = None
-        self._update_url: str | None = None
 
     def _running(self) -> bool:
         return self._batch is not None and self._batch.is_alive()
 
-    # --- Dashboard tab ---
-    def scan_and_queue(self):
-        n = scan_once(Path(self.folders["incoming_raw"]), self.db)
-        return {"queued_new": n, **self.get_status()}
+    # --- the queue ---
+    def _scan(self) -> dict:
+        r = scan_once(Path(self.folders["incoming_raw"]), self.db, self.cfg, self.folders)
+        self._last_scan = {**r, "at": time.time()}
+        return r
 
-    def run_batch_now(self):
-        if self._running():
-            return {"started": False, "reason": "A batch is already running."}
-        self._batch = threading.Thread(
-            target=run_batch, args=(Path(self.folders["job_state_db"]), self.cfg, self.folders), daemon=True
-        )
-        self._batch.start()
-        return {"started": True}
+    def _start_batch(self) -> bool:
+        with self._lock:
+            if self._running() or not self.db.counts().get("pending"):
+                return False
+            self._stop = threading.Event()
+            self._batch_started = time.time()
+            self._batch = threading.Thread(
+                target=run_batch, daemon=True,
+                args=(Path(self.folders["job_state_db"]), self.cfg, self.folders), kwargs={"stop": self._stop})
+            self._batch.start()
+            return True
 
-    def get_status(self):
-        return {"counts": self.db.counts(), "running": self._running(), "version": __version__}
+    def _watch_loop(self):
+        """Pick up new raws by themselves while 'Start new photos
+        automatically' is on (and Sanal hasn't pressed Pause)."""
+        while True:
+            try:
+                if self.cfg["watch_folder"]:
+                    self._scan()
+                    if not self._paused:
+                        self._start_batch()
+            except Exception:  # noqa: BLE001 -- a missing/unplugged folder must not kill the loop
+                pass
+            time.sleep(WATCH_EVERY_SEC)
 
-    def open_folder(self, name: str):
-        if name not in ("incoming_raw", "output_root", "exceptions", "catalogue_masters"):
-            return {"ok": False}
-        _reveal(self.folders[name])
-        return {"ok": True}
+    def start(self):
+        self._paused = False
+        self._scan()
+        return {"started": self._start_batch(), **self.get_state()}
 
-    # --- Exceptions tab ---
-    def list_exceptions(self, limit: int = 200):
-        return [r for r in feedback_log.read_recent(Path(self.folders["logs"]), limit) if r.get("type") == "exception"]
+    def pause(self):
+        self._paused = True
+        self._stop.set()
+        return self.get_state()
 
-    # --- Feedback tab ---
+    def check_now(self):
+        self._scan()
+        return self.get_state()
+
+    def get_state(self):
+        counts = self.db.counts()
+        running = self._running()
+        left = counts.get("pending", 0) + counts.get("processing", 0)
+        progress = None
+        if running:
+            done = self.db.finished_since(self._batch_started)
+            elapsed = time.time() - self._batch_started
+            progress = {"done": done, "total": done + left,
+                        "eta_sec": round(left * elapsed / done) if done else None,
+                        "current": [Path(j["path"]).name for j in self.db.jobs(("processing",), 8)]}
+        return {
+            "version": __version__, "counts": counts, "running": running,
+            "pausing": running and self._stop.is_set(), "paused": self._paused,
+            "progress": progress, "last_scan": self._last_scan,
+            "folders": {k: self.folders[k] for k in CHOOSABLE_FOLDERS},
+            "output_location": self.cfg["output_location"], "watch_folder": self.cfg["watch_folder"],
+            "update": self._update,
+        }
+
+    def list_jobs(self):
+        """Up next (queue order), recently finished, and needs-your-eyes."""
+        src = Path(self.folders["incoming_raw"])
+
+        def view(j):
+            p = Path(j["path"])
+            folder = str(p.parent.relative_to(src)) if p.is_relative_to(src) else str(p.parent)
+            exports = json.loads(j["result_json"])["exports"] if j["result_json"] else []
+            return {"path": j["path"], "name": p.name, "folder": "" if folder == "." else folder,
+                    "status": j["status"], "reason": j["reason"], "finished_at": j["finished_at"],
+                    "finished_name": Path(exports[0]).name if exports else None}
+
+        return {
+            "queue": [view(j) for j in self.db.jobs(("processing", "pending"), 200)],
+            "recent": [view(j) for j in self.db.jobs(("done",), 48, newest_first=True)],
+            "needs_eyes": [view(j) for j in self.db.jobs(("exception", "failed"), 300, newest_first=True)],
+        }
+
+    def _file(self, path: str, which: str) -> Path | None:
+        job = self.db.get(path)
+        if job is None:
+            return None
+        if which == "raw":
+            return Path(job["path"])
+        exports = json.loads(job["result_json"])["exports"] if job["result_json"] else []
+        return Path(exports[0]) if exports else None
+
+    def thumb(self, path: str, which: str = "finished", size: int = 220):
+        f = self._file(path, which)
+        if f is None or not f.exists():
+            return None
+        key = (str(f), size, f.stat().st_mtime)
+        if key not in self._thumbs:
+            if len(self._thumbs) > 400:
+                self._thumbs.clear()
+            self._thumbs[key] = _data_url(f, size)
+        return self._thumbs[key]
+
+    def compare(self, path: str):
+        job = self.db.get(path)
+        result = json.loads(job["result_json"]) if job and job["result_json"] else {}
+        return {"before": self.thumb(path, "raw", 900), "after": self.thumb(path, "finished", 900),
+                "name": Path(path).name, "finished_name": (self._file(path, "finished") or Path("")).name,
+                "fidelity": result.get("fidelity")}
+
+    def open_photo(self, path: str, which: str = "finished"):
+        f = self._file(path, which)
+        if f is not None and f.exists():
+            _reveal(str(f))
+        return {"ok": f is not None}
+
+    def show_in_finder(self, path: str, which: str = "finished"):
+        f = self._file(path, which)
+        if f is not None and f.exists():
+            _select_in_finder(str(f))
+        return {"ok": f is not None}
+
+    def retry(self, path: str):
+        ok = self.db.retry(path)
+        if ok and not self._paused:
+            self._start_batch()
+        return {"ok": ok}
+
+    def mark_handled(self, path: str):
+        return {"ok": self.db.mark_handled(path)}
+
+    # --- folders and options ---
+    def choose_folder(self, kind: str):
+        if kind not in CHOOSABLE_FOLDERS or self.window is None:
+            return self.get_state()
+        import webview
+        picked = self.window.create_file_dialog(webview.FileDialog.FOLDER, directory=self.folders[kind])
+        if picked:
+            save_local({"folders": {kind: picked[0]}})
+            self._reload()
+            if kind == "incoming_raw":
+                self.db.drop_pending_outside(Path(self.folders["incoming_raw"]))
+                self._scan()
+        return self.get_state()
+
+    def open_folder(self, kind: str):
+        if kind in CHOOSABLE_FOLDERS:
+            _reveal(self.folders[kind])
+        return {"ok": kind in CHOOSABLE_FOLDERS}
+
+    def set_output_location(self, where: str):
+        if where in ("next_to_originals", "separate_folder"):
+            save_local({"output_location": where})
+            self._reload()
+            self._scan()
+        return self.get_state()
+
+    def set_watch(self, on: bool):
+        save_local({"watch_folder": bool(on)})
+        self._reload()
+        return self.get_state()
+
+    # --- feedback, help, updates ---
     def submit_feedback(self, message: str, sku: str = None):
         feedback_log.log_feedback(Path(self.folders["logs"]), message=message, related_sku=sku)
         return {"ok": True}
@@ -124,23 +308,27 @@ class Api:
     def share_logs(self):
         dest = Path(self.folders["logs"]) / "shared_bundle.zip"
         feedback_log.share_bundle(Path(self.folders["logs"]), dest)
-        _reveal(str(dest.parent))
+        _select_in_finder(str(dest))
         return {"path": str(dest)}
 
-    # --- Naming & Folders tab ---
     def get_naming_guide(self):
         return GUIDE_HTML
 
-    # --- Settings / Update tab ---
+    def _check_update_quietly(self):
+        try:
+            self.check_update()
+        except Exception:  # noqa: BLE001 -- offline is fine
+            pass
+
     def check_update(self):
-        r = check_for_update(self.cfg["update_feed"]["github_repo"], __version__)
-        self._update_url = r.get("url")
-        return r
+        self._update = check_for_update(self.cfg["update_feed"]["github_repo"], __version__)
+        return self._update
 
     def open_update_page(self):
-        if self._update_url:
-            webbrowser.open(self._update_url)
-        return {"ok": bool(self._update_url)}
+        url = (self._update or {}).get("url")
+        if url:
+            webbrowser.open(url)
+        return {"ok": bool(url)}
 
 
 def selftest() -> int:
@@ -166,17 +354,27 @@ def selftest() -> int:
         for _ in range(250):  # filigree-like texture so keypoint matching has something to grip
             x, y = int(rng.integers(cx - 110, cx + 110)), int(rng.integers(390, 810))
             cv2.circle(img, (x, y), int(rng.integers(3, 9)), (20, 90, 120), -1)
-    sku = "SELF-1.5"
-    cv2.imencode(".jpg", img)[1].tofile(str(Path(folders["incoming_raw"]) / f"{sku}__raw__01.jpg"))
-    cv2.imencode(".jpg", img)[1].tofile(str(Path(folders["catalogue_masters"]) / f"{sku}.jpg"))
+    # Sanal's way: photos inside his own subfolder, finished photos saved
+    # beside them; a second scan must see both as already finished. The
+    # second one has no RAW/SKU name: names must never stop a photo.
+    shoot = Path(folders["incoming_raw"]) / "Shoot 1"
+    shoot.mkdir(parents=True)
+    raws = [shoot / "RAW SELF-1.5_1.jpg", shoot / "IMG_0001.jpg"]
+    for raw in raws:
+        cv2.imencode(".jpg", img)[1].tofile(str(raw))
+    cv2.imencode(".jpg", img)[1].tofile(str(Path(folders["catalogue_masters"]) / "SELF-1.5_1.jpg"))
 
     db_path = Path(folders["job_state_db"])
-    scan_once(Path(folders["incoming_raw"]), JobStateDB(db_path))
+    db = JobStateDB(db_path)
+    first = scan_once(Path(folders["incoming_raw"]), db, cfg, folders, settle_sec=0)
     counts = run_batch(db_path, cfg, folders)
-    exports = sorted(p.name for p in Path(folders["output_root"]).rglob("*.*"))
-    ok = counts == {"done": 1} and len(exports) == len(cfg["export_sizes"]) and UI_INDEX.exists()
+    exports = sorted(str(p.relative_to(shoot)) for p in shoot.rglob("*.*") if p not in raws)
+    again = scan_once(Path(folders["incoming_raw"]), db, cfg, folders, settle_sec=0)
+    ok = (first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
+          and "IMG_0001 edited.webp" in exports and "SELF-1.5_1.webp" in exports
+          and again == {"new": 0, "already_finished": 2, "ignored": 2} and UI_INDEX.exists())
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
-          f"ui={UI_INDEX.exists()} config={CONFIG_DEFAULT}")
+          f"rescan={again} ui={UI_INDEX.exists()} config={CONFIG_DEFAULT}")
     if not ok:
         print(json.dumps(feedback_log.read_recent(Path(folders["logs"])), indent=1))
     return 0 if ok else 1
@@ -188,12 +386,9 @@ def main():
     import webview
 
     api = Api()
-    webview.create_window(
-        f"Parakkat Image Editor {__version__}",
-        url=str(UI_INDEX),
-        js_api=api,
-        width=1000,
-        height=700,
+    api.window = webview.create_window(
+        "Parakkat Image Editor", url=str(UI_INDEX), js_api=api,
+        width=1180, height=820, min_size=(940, 640), background_color="#0f0e0c",
     )
     webview.start()
 

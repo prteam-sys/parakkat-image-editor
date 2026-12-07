@@ -10,13 +10,13 @@
       "meta",
       "instagram"
     ],
-    "example": "PGB27-22-091__raw__01.jpg -> PGB27-22-091__shopify__01.jpg"
+    "example": "RAW PGB27-22-091_1.webp (or PGB27-22-091__raw__01.jpg) -> PGB27-22-091_1.webp"
   },
   "folders": {
-    "incoming_raw": "~/ParakkatImageEditor/incoming",
-    "catalogue_masters": "~/ParakkatImageEditor/catalogue_masters",
-    "output_root": "~/ParakkatImageEditor/output",
-    "exceptions": "~/ParakkatImageEditor/exceptions",
+    "incoming_raw": "~/ParakkatImageEditor/Photos to edit",
+    "catalogue_masters": "~/ParakkatImageEditor/Catalogue photos",
+    "output_root": "~/ParakkatImageEditor/Finished",
+    "exceptions": "~/ParakkatImageEditor/Needs your eyes",
     "library_raw": "~/ParakkatImageEditor/library/raw",
     "library_final": "~/ParakkatImageEditor/library/final",
     "logs": "~/ParakkatImageEditor/logs",
@@ -81,7 +81,8 @@
       ],
       "format": "webp",
       "quality": 92,
-      "background": "auto"
+      "background": "auto",
+      "folder": ""
     },
     "meta": {
       "size": [
@@ -90,7 +91,8 @@
       ],
       "format": "jpg",
       "quality": 90,
-      "background": "auto"
+      "background": "auto",
+      "folder": "Meta"
     },
     "instagram": {
       "size": [
@@ -99,7 +101,8 @@
       ],
       "format": "jpg",
       "quality": 90,
-      "background": "auto"
+      "background": "auto",
+      "folder": "Instagram"
     }
   },
   "fidelity_check": {
@@ -127,5 +130,8 @@
   "update_feed": {
     "github_repo": "prteam-sys/parakkat-image-editor",
     "_note": "The app checks this repo's latest GitHub Release. Releases must be readable without a login (public repo, or a separate public releases repo) for Sanal's app to see them."
-  }
+  },
+  "output_location": "next_to_originals",
+  "watch_folder": true,
+  "_comment_output": "output_location: next_to_originals = finished photos saved beside each raw (Sanal's own folders); separate_folder = under folders.output_root, copying the raw's subfolders. watch_folder: pick up new raws automatically while the app is open."
 }

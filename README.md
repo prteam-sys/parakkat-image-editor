@@ -37,8 +37,8 @@ src/image_engine/              align, retouch, export, fidelity-check, naming
 src/pipeline/                  job-state DB, folder watcher, worker queue
 src/matching/                  one-time raw<->final library pairing (ORB)
 src/calibration/                parameter fitting + Claude review prompt
-src/app/                       pywebview UI (Dashboard/Exceptions/Feedback/
-                                Naming & Folders/Settings tabs) + feedback log;
+src/app/                       pywebview UI (Edit photos/Needs your eyes/Help/
+                                Feedback/Settings tabs) + feedback log;
                                 app version lives in src/app/__init__.py
 src/cli.py                     headless entry point (same engine, no GUI)
 packaging/macos/setup.py       py2app config
@@ -109,8 +109,12 @@ found.
 Needed once per new version (the app is unsigned by choice). On macOS 14
 and older, right-click the app → **Open** also works.
 
-The app keeps everything in `~/ParakkatImageEditor/` (incoming,
-catalogue_masters, output, exceptions, logs). Settings tuned on that Mac go
+Sanal points the app at the folder he already keeps the Neuroviz photos in
+(Edit photos → Change folder). It edits every photo in it, subfolders
+included, in folder-then-name order, and saves the finished photos beside
+the originals (or in one separate folder that copies his subfolders). It
+keeps its own state in `~/ParakkatImageEditor/` (job database, logs, a copy
+of each Needs-your-eyes photo). Settings tuned on that Mac go
 in `~/ParakkatImageEditor/settings.local.json`, which holds only the values
 that differ from the shipped defaults, so new versions still deliver new
 defaults.
@@ -136,12 +140,21 @@ defaults.
 
 Recalibrate periodically as the library grows (`config.calibration`).
 
-## Naming convention (also shown in-app under "Naming & Folders")
+## File names (also shown in-app under "Help")
 
-`{SKU}__{stage}__{seq}.{ext}`, where SKU is the real Shopify SKU (hyphens
-and dots allowed) — e.g. `PGB27-22-091__raw__01.jpg` →
-`PGB27-22-091__shopify__01.webp`. The team's usual raw names
-(`RAW PGB27-22-091_1.webp`) also work. Catalogue photos are Sanal's finished
+A name never stops a photo from being edited. It only decides:
+
+- **The finished photo's name** (`naming.output_stem`): `RAW PGB27-22-091_1.webp`
+  (or the older `PGB27-22-091__raw__01.jpg`) → `PGB27-22-091_1.webp`, as Sanal
+  names his; any other name with a `RAW` prefix or suffix → the name without
+  it; anything else → `<name> edited.webp`. Never the original's own name.
+- **Which photos are already finished** (`pipeline/watcher.py`): a photo is
+  a finished one when another photo in the same folder would be saved under
+  its name, or it ends in ` edited`. Its original is then skipped too.
+- **The double-check**: only names carrying a SKU and shot number can be
+  compared with a catalogue photo; others are edited without it.
+
+Catalogue photos are Sanal's finished
 photo of the same shot, named as he already names them
 (`PGB27-22-091_1.webp`, `_2`…); one named with the SKU alone
 (`PGB27-22-091.jpg`, or the design code `PGB27.jpg`) counts as shot 1. See

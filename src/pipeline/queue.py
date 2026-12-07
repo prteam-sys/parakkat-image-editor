@@ -68,24 +68,43 @@ def find_master(masters_dir: Path, sku: str, seq: str = "01") -> Path | None:
     return None
 
 
+def destination(raw: Path, cfg: dict, folders: dict) -> Path:
+    """Where a raw's finished photos go: beside it, in Sanal's own folders
+    (the default), or under the separate output folder in the same
+    subfolder the raw sits in."""
+    if cfg["output_location"] != "separate_folder":
+        return raw.parent
+    try:
+        rel = raw.parent.relative_to(Path(folders["incoming_raw"]))
+    except ValueError:  # a raw queued from an earlier "Photos to edit" folder
+        rel = Path()
+    return Path(folders["output_root"]) / rel
+
+
+def finished_photo(raw: Path, cfg: dict, folders: dict) -> Path | None:
+    """The raw's finished photo if one is already there (any image type),
+    e.g. Sanal's own PGB21-26-091_1.webp beside RAW PGB21-26-091_1.webp."""
+    d, stem = destination(raw, cfg, folders), naming.output_stem(raw.name, cfg)
+    return next((d / f"{stem}{ext}" for ext in naming.IMAGE_EXTENSIONS if (d / f"{stem}{ext}").exists()), None)
+
+
 def process_one(path: Path, cfg: dict, folders: dict) -> dict:
     """Runs the full pipeline on a single file. No shared state, so it's
     safe to run on several threads at once. Returns a result dict; never
     raises for an expected failure mode -- those become 'exception'
-    outcomes, not crashed workers."""
+    outcomes, not crashed workers. The file name never stops a photo: it is
+    only read for the SKU, to double-check against the catalogue."""
     parsed = naming.parse_filename(path.name, cfg)
-    if parsed is None:
-        return {"status": "exception", "sku": None,
-                "reason": "File name doesn't follow SKU__raw__01.jpg (see Naming & Folders)"}
+    sku = parsed.sku if parsed else None
 
     bgr = read_image(path)
     if bgr is None:
-        return {"status": "exception", "sku": parsed.sku, "reason": "Couldn't open the image file"}
+        return {"status": "exception", "sku": sku, "reason": "Couldn't open the image file"}
 
     align_result = align.align_and_crop(bgr, cfg)
     if align_result.confidence < cfg["alignment"]["min_confidence_to_auto_apply"]:
         return {
-            "status": "exception", "sku": parsed.sku,
+            "status": "exception", "sku": sku,
             "reason": f"Unsure about the crop/alignment (confidence {align_result.confidence}"
                       f"{', ' + align_result.notes if align_result.notes else ''})",
         }
@@ -94,29 +113,29 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
                                                 align_result.body_height)
     if retouch_result.confidence < cfg["retouch"]["min_confidence_to_auto_apply"]:
         return {
-            "status": "exception", "sku": parsed.sku,
+            "status": "exception", "sku": sku,
             "reason": f"Unsure about the retouch (confidence {retouch_result.confidence}"
                       f"{', ' + retouch_result.notes if retouch_result.notes else ''})",
         }
 
-    master_path = find_master(Path(folders["catalogue_masters"]).expanduser(), parsed.sku, parsed.seq)
-    fid = None  # no master on file yet -- not a failure, just unverifiable; recorded in the result
-    if master_path is not None:
+    master_path = parsed and find_master(Path(folders["catalogue_masters"]).expanduser(), parsed.sku, parsed.seq)
+    fid = None  # no SKU or no master on file -- not a failure, just unverifiable; recorded in the result
+    if master_path:
         master = read_image(master_path)
         if master is None:
-            return {"status": "exception", "sku": parsed.sku,
+            return {"status": "exception", "sku": sku,
                     "reason": f"Couldn't open catalogue photo {master_path.name}"}
         fid = fidelity.check_against_master(retouch_result.image, master, cfg)
         if not fid.passed:
-            return {"status": "exception", "sku": parsed.sku,
+            return {"status": "exception", "sku": sku,
                     "reason": f"Doesn't match catalogue photo: {fid.notes}"}
 
-    output_root = Path(folders["output_root"]).expanduser()
-    written = export.export_all(retouch_result.image, parsed.sku, parsed.seq, output_root, cfg)
+    written = export.export_all(retouch_result.image, naming.output_stem(path.name, cfg),
+                                destination(path, cfg, folders), cfg)
 
     return {
         "status": "done",
-        "sku": parsed.sku,
+        "sku": sku,
         "align_confidence": align_result.confidence,
         "retouch_confidence": retouch_result.confidence,
         "pieces": align_result.pieces,
@@ -147,9 +166,9 @@ def _route_to_exceptions(path: Path, sku: str | None, reason: str, folders: dict
                                    file_path=copied or str(path))
 
 
-def _worker_loop(db_path: Path, cfg: dict, folders: dict):
+def _worker_loop(db_path: Path, cfg: dict, folders: dict, stop: threading.Event | None = None):
     db = JobStateDB(db_path)
-    while True:
+    while not (stop and stop.is_set()):  # Pause: finish the photo in hand, take no new one
         job = db.claim_next()
         if job is None:
             return
@@ -166,7 +185,8 @@ def _worker_loop(db_path: Path, cfg: dict, folders: dict):
             _route_to_exceptions(path, None, "The tool crashed on this photo (details in Share logs)", folders)
 
 
-def run_batch(db_path: Path, cfg: dict, folders: dict, on_progress: Callable[[dict], None] | None = None):
+def run_batch(db_path: Path, cfg: dict, folders: dict, on_progress: Callable[[dict], None] | None = None,
+              stop: threading.Event | None = None):
     """Spins up the worker pool, waits for the queue to drain, then returns
     final counts. `on_progress` (optional) gets polled counts for a UI
     status bar. Only one batch may run against a database at a time (the
@@ -175,7 +195,7 @@ def run_batch(db_path: Path, cfg: dict, folders: dict, on_progress: Callable[[di
     db.requeue_interrupted(max_attempts=cfg["job_queue"]["retry_attempts_on_crash"] + 1)
 
     workers = [
-        threading.Thread(target=_worker_loop, args=(db_path, cfg, folders), daemon=True)
+        threading.Thread(target=_worker_loop, args=(db_path, cfg, folders, stop), daemon=True)
         for _ in range(_worker_count(cfg))
     ]
     for t in workers:
