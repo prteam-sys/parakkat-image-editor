@@ -79,18 +79,10 @@ def test_full_pipeline_per_sku(sku, tmp_path):
 
     retouch_result = retouch.smooth_reflections(align_result.image, CFG)
     assert retouch_result.confidence >= 0.0
-    # The tone curve lifts the deepest blacks inside the product a little,
-    # AND the untouched white background/corners must be bit-identical --
-    # the regression test for the white_point_ceiling bug where the whole
-    # canvas got crushed instead of just the product.
-    before_gray = cv2.cvtColor(align_result.image, cv2.COLOR_BGR2GRAY)
-    after_gray = cv2.cvtColor(retouch_result.image, cv2.COLOR_BGR2GRAY)
-    deep = (align.subject_mask(align_result.image, CFG) > 0) & (before_gray < 8)
-    assert deep.any() and after_gray[deep].mean() > before_gray[deep].mean()
-    corner = 20
-    assert (before_gray[:corner, :corner] == after_gray[:corner, :corner]).all(), (
-        "retouch must not alter untouched background pixels"
-    )
+    # Flat gold plus a NEUTRAL black patch (as likely a black stone or a hole
+    # as a reflection): nothing to lift, and the product's colour is never
+    # changed, so every pixel must come out exactly as it went in.
+    assert (retouch_result.image == align_result.image).all(), "no colour change on the product or backdrop"
 
     master = cv2.imread(str(master_path))
     fid = fidelity.check_against_master(retouch_result.image, master, CFG)
@@ -178,7 +170,7 @@ def test_floor_reflection_is_found_faded_and_not_an_edge_problem():
     band = a.body_height // 10
     below, above = slice(a.floor_y + 5, a.floor_y + band), slice(a.floor_y - band, a.floor_y - 5)
     assert g1[below].sum() < 0.5 * g0[below].sum(), "reflection darkened"
-    assert abs(g1[above].sum() / g0[above].sum() - 1) < 0.1, "body only gets the gentle tone curve"
+    assert abs(g1[above].sum() / g0[above].sum() - 1) < 0.005, "the body's colour is not changed"
 
 
 def test_no_floor_inside_a_product_that_has_no_reflection():
@@ -220,3 +212,75 @@ def test_any_name_gets_a_finished_name_that_never_overwrites_the_original():
     }
     for name, want in cases.items():
         assert naming.output_stem(name, CFG) == want, name
+
+
+def _lab(bgr):
+    return cv2.cvtColor(bgr.reshape(-1, 1, 3).astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB).reshape(-1, 3)
+
+
+def test_dark_reflection_is_lifted_in_brightness_only_and_nothing_else_changes():
+    """Polished gold mirrors the dark studio as gold-tinted dark bands: those
+    are lifted, with the same hue and the same colour strength for their
+    lightness. A thin dark line (engraving, a painted eye), pink enamel, a
+    see-through hole and a black bead are left exactly as shot, and so is
+    every pixel outside the lifted band."""
+    gold = np.array([40, 170, 210], np.float32)  # BGR
+    img = np.zeros((900, 900, 3), np.float32)
+    yy, xx = np.mgrid[:900, :900]
+    disc = (yy - 450) ** 2 + (xx - 450) ** 2 < 380 ** 2
+    shade = 0.8 + 0.2 * (xx / 900.0)  # a gentle gradient, like lit metal
+    img[disc] = (gold * shade[..., None])[disc]
+    band = disc & (np.abs(yy - 300) < 30) & (np.abs(xx - 450) < 200)
+    img[band] = (gold * 0.4)  # dark reflection, still gold-tinted (L* ~28)
+    line = disc & (np.abs(yy - 600) <= 1) & (np.abs(xx - 450) < 200)
+    img[line] = gold * 0.2  # an engraved line
+    enamel = disc & ((yy - 450) ** 2 + (xx - 250) ** 2 < 50 ** 2)
+    img[enamel] = (120, 60, 200)  # pink enamel
+    hole = disc & ((yy - 450) ** 2 + (xx - 650) ** 2 < 25 ** 2)
+    img[hole] = 0  # see-through to the black backdrop
+    bead = disc & ((yy - 520) ** 2 + (xx - 450) ** 2 < 30 ** 2)
+    img[bead] = 18  # a black bead
+    img = img.astype(np.uint8)
+
+    r = retouch.smooth_reflections(img, CFG)
+    out = r.image
+    changed = (out != img).any(axis=2)
+    core = band & (np.abs(yy - 300) < 20) & (np.abs(xx - 450) < 180)
+    assert changed[core].mean() > 0.95, "the dark reflection band is lifted"
+    b0, b1 = _lab(img[core]).mean(0), _lab(out[core]).mean(0)
+    assert b1[0] > b0[0] + 5, f"lifted clearly: L* {b0[0]:.1f} -> {b1[0]:.1f}"
+    hue = lambda v: np.degrees(np.arctan2(v[2], v[1]))
+    assert abs(hue(b1) - hue(b0)) < 1.0, "same hue"
+    for region, name in ((line, "engraved line"), (enamel, "enamel"), (hole, "hole"), (bead, "black bead")):
+        assert not changed[region].any(), f"{name} must be left exactly as shot"
+    near_band = cv2.dilate(band.astype(np.uint8), np.ones((41, 41), np.uint8)) > 0
+    assert not changed[~near_band].any(), "nothing outside the reflection changes"
+    assert r.lifted_share > 0
+
+
+def test_shopify_export_keeps_colour_exactly(tmp_path):
+    """Lossy WebP shifted product colour by dE ~1.3-1.9 on the real raws;
+    the Shopify file is lossless, so it decodes to exactly what was written."""
+    img = make_product_image(rotation_deg=0, shape="earrings", background=0, seed=4)
+    a = align.align_and_crop(img, CFG)
+    spec = CFG["export_sizes"]["shopify"]
+    p = [x for x in export.export_all(a.image, "X_1", tmp_path, CFG) if x.suffix == ".webp"][0]
+    from image_engine.export import _fit_to_size
+    expected = _fit_to_size(a.image, *spec["size"], (0, 0, 0))
+    assert (cv2.imread(str(p)) == expected).all()
+
+
+def test_read_image_honours_a_colour_profile(tmp_path):
+    """A photo carrying a colour profile is converted to sRGB on the way in
+    (an iPhone/Mac photo is usually Display P3; ignoring that dulls it).
+    Untagged photos, like the Neuroviz raws, are read untouched."""
+    from PIL import Image, ImageCms
+    from pipeline.queue import read_image
+    rng = np.random.default_rng(0)
+    arr = rng.integers(0, 256, (40, 40, 3), dtype=np.uint8)
+    Image.fromarray(arr).save(tmp_path / "plain.png")
+    assert (read_image(tmp_path / "plain.png") == arr[..., ::-1]).all()
+    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    Image.fromarray(arr).save(tmp_path / "tagged.png", icc_profile=srgb)
+    got = read_image(tmp_path / "tagged.png").astype(int)
+    assert np.abs(got - arr[..., ::-1]).max() <= 1, "sRGB-tagged photo comes through unchanged"

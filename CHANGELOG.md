@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.4.0 — colour stays as shot, dark reflections on the gold lifted (2026-12-07)
+
+The owner's three asks after 0.3.0: better retouching, the deep black camera
+reflections on the metal fixed so the piece looks premium, and no colour
+change (many finishes and shades; the result must match the upload).
+Research and measurements: `docs/retouching-research.md`.
+
+- **Colour is never changed.** 0.3.0 copied Sanal's ~14% saturation cut
+  and tone curve (about dE2000 1.5–2.5, visible side by side). Both are
+  gone. On all 15 real raws, every product pixel the tool doesn't
+  deliberately lift comes out bit-identical (dE 0.00).
+- **Dark reflections on the gold are lifted.** The studio and camera
+  mirrored in polished gold show as brown-black bands. They are found by
+  colour: a reflection in gold stays gold-tinted, while holes, black beads
+  and stones are neutral, and enamel has its own hue. Their smooth tone is
+  raised about halfway toward a rich mid-gold, keeping the engraving on
+  them and their exact hue (measured change 0.2–0.4°, which is rounding).
+  Kept as shot:
+  - fine lines and painted eyes;
+  - the dark rim along the outline;
+  - deep areas: the floor seen through a ring, the inside of a bangle;
+  - enamel, stones and the floor reflection.
+  It touches 1–12% of each product, and the darkest 5% of a product moves
+  at most +1.8 L*, so the polish and form stay. Each photo's result
+  records `reflections_lifted`. Strength is set in
+  `config.retouch.reflection_lift` (0 = off).
+- **Exports keep colour exactly.** Lossy WebP shifted product colour by
+  dE ~1.3–1.9 on average (p95 ~4–5) on its own. The Shopify WebP is now
+  lossless (exact, ~200–360 KB per photo). Meta and Instagram JPEGs are
+  now full colour resolution (4:4:4) at q95.
+- **Colour profiles are honoured.** A photo carrying one (iPhone and Mac
+  photos are usually Display P3) is converted to sRGB on the way in
+  instead of coming out duller. Untagged photos, like all Neuroviz raws,
+  are read as-is.
+- **Grey backdrops** are set to black around the product only. A global
+  Levels also shifted the product's own colour.
+- **Calibration** no longer measures or proposes colour changes, only
+  framing and the floor reflection.
+- Help: a new "What the tool changes" section.
+- Retouch runs on the product's box only: about 0.5–0.8 s per photo.
+
 ## 0.3.0 — works in Sanal's own folders, any file names, new look (2026-12-07)
 
 - **Point it at your own folder.** No more incoming/output folders to copy

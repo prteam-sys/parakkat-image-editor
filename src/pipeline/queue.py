@@ -17,6 +17,7 @@ exceptions folder, so Sanal can see every photo that needs his eyes.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -28,6 +29,7 @@ from typing import Callable
 
 import cv2
 import numpy as np
+from PIL import Image, ImageCms
 
 from app import feedback_log
 from image_engine import align, retouch, export, fidelity, naming
@@ -43,11 +45,28 @@ def _worker_count(cfg: dict) -> int:
 
 
 def read_image(path: Path):
-    """cv2.imread can't open non-ASCII paths on Windows; decoding bytes can."""
+    """cv2.imread can't open non-ASCII paths on Windows; decoding bytes can.
+    OpenCV ignores colour profiles, so a photo tagged with one (an iPhone or
+    Mac photo is usually Display P3) is converted to sRGB here; otherwise its
+    colours would come out duller than shot. Untagged photos (all Neuroviz
+    raws so far) are taken as sRGB, as browsers do."""
     try:
-        return cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
+        data = np.fromfile(str(path), dtype=np.uint8)
     except OSError:
         return None
+    bgr = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    if bgr is None:
+        return None
+    try:
+        icc = Image.open(io.BytesIO(data.tobytes())).info.get("icc_profile")
+    except Exception:  # a format Pillow can't read: no profile to honour
+        icc = None
+    if not icc:
+        return bgr
+    rgb = ImageCms.profileToProfile(Image.fromarray(np.ascontiguousarray(bgr[..., ::-1])),
+                                    ImageCms.ImageCmsProfile(io.BytesIO(icc)), ImageCms.createProfile("sRGB"),
+                                    renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC)
+    return np.ascontiguousarray(np.asarray(rgb)[..., ::-1])
 
 
 def find_master(masters_dir: Path, sku: str, seq: str = "01") -> Path | None:
@@ -140,6 +159,7 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
         "retouch_confidence": retouch_result.confidence,
         "pieces": align_result.pieces,
         "reflection_faded": retouch_result.reflection_faded,
+        "reflections_lifted": retouch_result.lifted_share,
         "fidelity_checked": fid is not None,
         "fidelity": None if fid is None else {"matches": fid.good_matches, "ssim": fid.ssim_on_matched_region,
                                               "coverage": fid.coverage},

@@ -32,12 +32,18 @@ def export_all(bgr: np.ndarray, stem: str, dest_dir: Path, cfg: dict) -> list[Pa
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / f"{stem}.{fmt.lower()}"
 
+        # Colour must come out as shot. Lossy WebP is always 4:2:0 and moved
+        # product colour by dE2000 ~1.3-1.9 on average (p95 ~4-5) on the real
+        # raws; lossless WebP is exact at ~200-360 KB per 1024 photo. JPEG
+        # keeps full colour resolution (4:4:4) instead of the default 4:2:0.
         if fmt.lower() in ("jpg", "jpeg"):
-            ok, data = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, quality])
+            ok, data = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, quality, cv2.IMWRITE_JPEG_SAMPLING_FACTOR,
+                                                     cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444])
         elif fmt.lower() == "png":
             ok, data = cv2.imencode(".png", canvas)
         elif fmt.lower() == "webp":
-            ok, data = cv2.imencode(".webp", canvas, [cv2.IMWRITE_WEBP_QUALITY, quality])
+            # OpenCV: a quality above 100 means lossless.
+            ok, data = cv2.imencode(".webp", canvas, [cv2.IMWRITE_WEBP_QUALITY, 101 if spec.get("lossless") else quality])
         else:
             raise ValueError(f"Unsupported export format in config: {fmt}")
         if not ok:

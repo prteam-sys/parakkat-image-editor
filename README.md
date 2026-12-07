@@ -130,11 +130,12 @@ defaults.
    ```
    It pairs the photos (`pairs.json`; ambiguous pairs are listed for a
    yes/no and left out), lays each raw exactly over its final, and reads
-   Sanal's edit off the pixels: how big he frames the product, his tone
-   curve, his saturation change, and how much of the floor reflection he
-   keeps. Output: `calibration_report.json` (with the error against his
-   finals before and after) and `proposed_settings.local.json` (only the
-   changed values).
+   Sanal's edit off the pixels: how big he frames the product and how much
+   of the floor reflection he keeps. (His colour changes are deliberately
+   not copied: the product's colour stays as shot.) Output:
+   `calibration_report.json` and `proposed_settings.local.json` (only the
+   changed values). How the retouch itself works, and the research behind
+   it: `docs/retouching-research.md`.
 4. Review the proposal, check it on a held-out slice of photos, then ship
    it in the defaults with a new version.
 

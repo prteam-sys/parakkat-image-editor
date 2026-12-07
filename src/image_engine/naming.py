@@ -143,6 +143,19 @@ GUIDE_HTML = """
   it</i>, or press <i>Try again</i>.</li>
 </ol>
 
+<h3>What the tool changes</h3>
+<ul>
+  <li><b>Colour: never.</b> Yellow, rose, antique, two-tone, enamel and stones keep
+  exactly the shade they were shot in.</li>
+  <li><b>Dark reflections on the gold</b> (the studio and camera mirrored in polished
+  metal) are softened into a richer gold. Fine lines, engraving, painted eyes,
+  the dark outline and deep areas like the inside of a bangle are kept.</li>
+  <li><b>The floor reflection</b> under the product is darkened, and the product is
+  straightened, centred and sized the same way every time.</li>
+</ul>
+<p>Antique or oxidised pieces, where dark recesses are part of the finish: check
+the first few results, and tell us in <i>Feedback</i> if a finish was lightened.</p>
+
 <h3>File names</h3>
 <p>Any name works; the original is never changed or overwritten. The finished
 photo is named from it:</p>

@@ -162,7 +162,11 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
         # the black point, like Levels in Photoshop. Two of the first 15
         # Neuroviz raws came in at 2 and 9; Sanal blacked out the border by
         # hand and left a visible grey box mid-frame.
-        bgr = np.clip((bgr.astype(np.float32) - bg) * (255.0 / (255.0 - bg)), 0, 255).astype(np.uint8)
+        # Only off the product: a global Levels also darkened and shifted the
+        # product's own colour (the owner's rule: colour stays as shot).
+        keep = cv2.GaussianBlur(subject_mask(bgr, cfg), (0, 0), 2).astype(np.float32)[..., None] / 255.0
+        levels = (bgr.astype(np.float32) - bg) * (255.0 / (255.0 - bg))
+        bgr = np.clip(np.round(levels * (1 - keep) + bgr * keep), 0, 255).astype(np.uint8)
         bg = np.zeros(3)
     bg_fill = tuple(int(c) for c in bg)
 

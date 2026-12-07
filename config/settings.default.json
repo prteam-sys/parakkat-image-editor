@@ -38,33 +38,22 @@
     "black_backdrop_below": 24
   },
   "retouch": {
-    "_comment": "Fitted to Sanal's first 13 raw/final pairs (2026-12-07). tone_curve maps product lightness (0-255) input->output; chroma_scale <1 = less saturated; reflection_fade = brightness kept below the floor, by distance in product heights.",
-    "tone_curve": {
-      "input": [
-        0,
-        32,
-        64,
-        96,
-        128,
-        160,
-        192,
-        224,
-        255
+    "_comment": "Product colour is never changed (owner, 2026-12-07). reflection_lift: dark reflections on the metal, found by colour (metal hue band, tinted for their lightness), lifted in brightness only. Lift acts on the smooth tone (blur tone_blur, in product heights): below lift_to x the metal's bright L*, it closes `strength` of the gap (soft knee `knee` L*), at most max_gain x in light. reflection_fade (Sanal's floor reflection, fitted on his first 13 pairs) = brightness kept below the floor, by distance in product heights. Areas whose smooth tone is below keep_below_L (L*) are depth, not reflections, and stay as shot. Only dark areas within near_bright of bright metal are lifted, and none within keep_edge of the black backdrop (the outline's dark rim).",
+    "reflection_lift": {
+      "strength": 0.5,
+      "lift_to": 0.72,
+      "knee": 8,
+      "tone_blur": 0.006,
+      "max_gain": 2.5,
+      "metal_hue_deg": [
+        45,
+        105
       ],
-      "output": [
-        7,
-        26,
-        69,
-        102,
-        131,
-        158,
-        187,
-        218,
-        245
-      ]
+      "min_chroma_per_lightness": 0.6,
+      "keep_below_L": 15,
+      "near_bright": 0.012,
+      "keep_edge": 0.012
     },
-    "chroma_scale": 0.86,
-    "mask_feather_px": 6,
     "reflection_fade": {
       "at_floor": 0.75,
       "settles_at": 0.15,
@@ -82,7 +71,8 @@
       "format": "webp",
       "quality": 92,
       "background": "auto",
-      "folder": ""
+      "folder": "",
+      "lossless": true
     },
     "meta": {
       "size": [
@@ -90,7 +80,7 @@
         1080
       ],
       "format": "jpg",
-      "quality": 90,
+      "quality": 95,
       "background": "auto",
       "folder": "Meta"
     },
@@ -100,7 +90,7 @@
         1350
       ],
       "format": "jpg",
-      "quality": 90,
+      "quality": 95,
       "background": "auto",
       "folder": "Instagram"
     }
@@ -133,5 +123,6 @@
   },
   "output_location": "next_to_originals",
   "watch_folder": true,
-  "_comment_output": "output_location: next_to_originals = finished photos saved beside each raw (Sanal's own folders); separate_folder = under folders.output_root, copying the raw's subfolders. watch_folder: pick up new raws automatically while the app is open."
+  "_comment_output": "output_location: next_to_originals = finished photos saved beside each raw (Sanal's own folders); separate_folder = under folders.output_root, copying the raw's subfolders. watch_folder: pick up new raws automatically while the app is open.",
+  "_comment_export": "export_sizes: lossless (webp only) = exact colour; jpg is written 4:4:4 (full colour resolution)."
 }
