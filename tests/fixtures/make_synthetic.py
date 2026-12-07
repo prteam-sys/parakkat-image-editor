@@ -54,9 +54,16 @@ def make_product_image(
         cv2.circle(overlay, (cx, cy - 250), 40, gold, -1)
     elif shape == "earrings":
         # Two separate pieces side by side (a pair) -- the crop must keep both.
+        # Filigree-like dots give keypoint matching real detail to grip, like
+        # real gold has; smooth blobs gave ~6 matches and a check that passed
+        # or failed by platform. Same seed -> same pattern on raw and master.
+        tex = np.random.default_rng(seed + 100)
         for ex in (cx - 200, cx + 200):
             cv2.circle(overlay, (ex, cy - 150), 35, gold, -1)
             cv2.ellipse(overlay, (ex, cy + 40), (90, 150), 0, 0, 360, gold, -1)
+            for _ in range(120):
+                x, y = int(tex.integers(ex - 65, ex + 65)), int(tex.integers(cy - 90, cy + 170))
+                cv2.circle(overlay, (x, y), int(tex.integers(3, 8)), (20, 90, 120), -1)
     else:
         raise ValueError(f"unknown synthetic shape: {shape}")
     canvas = overlay

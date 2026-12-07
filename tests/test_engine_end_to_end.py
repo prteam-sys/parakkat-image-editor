@@ -155,6 +155,7 @@ def test_fidelity_flags_a_missing_piece():
     half = master.copy()
     half[:, : master.shape[1] // 2] = 0  # drop the left earring
     half = align.align_and_crop(half, CFG).image
-    assert fidelity.check_against_master(full, master, CFG).coverage >= CFG["fidelity_check"]["min_coverage_of_master"]
+    ok = fidelity.check_against_master(full, master, CFG)
+    assert ok.passed, ok.notes
     res = fidelity.check_against_master(half, master, CFG)
     assert not res.passed and "partly_missing" in res.notes
