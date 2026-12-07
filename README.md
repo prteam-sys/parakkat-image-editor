@@ -86,8 +86,9 @@ python3 src/app/main.py --selftest   # one synthetic photo through the pipeline,
   build, plus a GitHub Release with the zip attached (the tag must match
   `__version__` or the build stops).
 
-The runner is Apple Silicon, so the build is for Apple Silicon Macs. An
-Intel Mac would need a separate Intel-runner build.
+The build needs an **Apple Silicon Mac (M1 or later) on macOS 14 Sonoma or
+newer**: the bundled NumPy/SciPy are built for macOS 14+, OpenCV for 13+.
+An Intel Mac, or an older macOS, would need a different build.
 
 **Updates:** the Settings tab's "Check for update" reads the repo's latest
 GitHub Release and offers a download button. Sanal's app can only see
