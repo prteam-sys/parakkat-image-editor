@@ -1,0 +1,80 @@
+"""
+Structured feedback + exceptions log.
+
+One append-only JSONL file. Two kinds of entries:
+  - "exception": written automatically by the pipeline when something was
+     routed to the exceptions queue (low confidence, fidelity-check fail,
+     bad filename).
+  - "feedback": written when Sanal uses the in-app feedback field to flag
+     something in plain language.
+
+This file is exactly what Sanal's Claude session reads (claude_review_prompt
+in calibration/, or an ad-hoc "what's in today's feedback log?") to propose
+config changes. One format, one file, nothing hidden in a database only the
+app can read.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Literal
+
+
+def _log_path(logs_dir: Path) -> Path:
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    return logs_dir / "feedback_log.jsonl"
+
+
+def log_exception(logs_dir: Path, *, sku: str | None, reason: str, file_path: str) -> None:
+    entry = {
+        "type": "exception",
+        "ts": time.time(),
+        "sku": sku,
+        "reason": reason,
+        "file": file_path,
+    }
+    _append(logs_dir, entry)
+
+
+def log_feedback(logs_dir: Path, *, message: str, related_sku: str | None = None, related_file: str | None = None) -> None:
+    entry = {
+        "type": "feedback",
+        "ts": time.time(),
+        "message": message,
+        "sku": related_sku,
+        "file": related_file,
+    }
+    _append(logs_dir, entry)
+
+
+def _append(logs_dir: Path, entry: dict) -> None:
+    path = _log_path(logs_dir)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def read_recent(logs_dir: Path, limit: int = 200) -> list[dict]:
+    path = _log_path(logs_dir)
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    out = [json.loads(line) for line in lines[-limit:]]
+    return out
+
+
+def share_bundle(logs_dir: Path, dest_zip: Path) -> Path:
+    """'Share logs' button target: zips the feedback log + any plain-text
+    log files in logs_dir so Sanal can hand the whole thing to Vivek in one
+    file. Never includes images -- just logs, to keep it small and to keep
+    product photos off anyone's email by accident."""
+    import zipfile
+
+    dest_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(dest_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in logs_dir.glob("*.jsonl"):
+            zf.write(p, arcname=p.name)
+        for p in logs_dir.glob("*.log"):
+            zf.write(p, arcname=p.name)
+    return dest_zip

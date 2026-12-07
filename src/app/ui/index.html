@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Parakkat Image Editor</title>
+<style>
+  :root {
+    --maroon: #6e1423;
+    --ink: #222;
+    --bg: #fafafa;
+    --border: #e2e2e2;
+  }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Segoe UI", sans-serif; margin: 0; background: var(--bg); color: var(--ink); }
+  header { background: var(--maroon); color: white; padding: 14px 20px; font-size: 16px; font-weight: 600; }
+  nav { display: flex; border-bottom: 1px solid var(--border); background: white; }
+  nav button {
+    flex: none; padding: 12px 18px; border: none; background: none; cursor: pointer;
+    font-size: 13px; color: #555; border-bottom: 2px solid transparent;
+  }
+  nav button.active { color: var(--maroon); border-bottom-color: var(--maroon); font-weight: 600; }
+  .panel { display: none; padding: 20px; max-width: 760px; }
+  .panel.active { display: block; }
+  .row { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; }
+  button.primary {
+    background: var(--maroon); color: white; border: none; border-radius: 6px;
+    padding: 9px 16px; cursor: pointer; font-size: 13px;
+  }
+  button.secondary {
+    background: white; border: 1px solid var(--border); border-radius: 6px;
+    padding: 9px 16px; cursor: pointer; font-size: 13px;
+  }
+  .counts { display: flex; gap: 16px; margin: 16px 0; }
+  .count-card { background: white; border: 1px solid var(--border); border-radius: 8px; padding: 12px 18px; min-width: 90px; }
+  .count-card .n { font-size: 22px; font-weight: 700; }
+  .count-card .label { font-size: 11px; color: #777; text-transform: uppercase; }
+  textarea { width: 100%; min-height: 90px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; font-family: inherit; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  pre.guide { white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.5; background: white; padding: 18px; border-radius: 8px; border: 1px solid var(--border); }
+  .muted { color: #888; font-size: 12px; }
+</style>
+</head>
+<body>
+
+<header>Parakkat Image Editor</header>
+
+<nav>
+  <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
+  <button class="tab-btn" data-tab="exceptions">Exceptions</button>
+  <button class="tab-btn" data-tab="feedback">Feedback</button>
+  <button class="tab-btn" data-tab="naming">Naming &amp; Folders</button>
+  <button class="tab-btn" data-tab="settings">Settings / Update</button>
+</nav>
+
+<div id="dashboard" class="panel active">
+  <div class="row">
+    <button class="primary" onclick="scanAndQueue()">Scan incoming folder</button>
+    <button class="secondary" onclick="runBatch()">Run batch</button>
+    <button class="secondary" onclick="refreshStatus()">Refresh status</button>
+  </div>
+  <div class="counts" id="counts"></div>
+  <p class="muted">Processing runs in the background — safe to close this window mid-batch, it resumes where it left off next time it's opened.</p>
+</div>
+
+<div id="exceptions" class="panel">
+  <p class="muted">Anything the tool wasn't confident about lands here instead of shipping silently.</p>
+  <table id="exceptions-table"><thead><tr><th>When</th><th>SKU</th><th>Reason</th><th>File</th></tr></thead><tbody></tbody></table>
+</div>
+
+<div id="feedback" class="panel">
+  <p class="muted">Describe what's wrong in plain language — this gets reviewed to tune the tool's settings.</p>
+  <textarea id="feedback-text" placeholder="e.g. The blacks are still too crushed on the resin idol shots"></textarea>
+  <div class="row" style="margin-top:10px">
+    <input id="feedback-sku" placeholder="SKU (optional)" style="padding:8px;border:1px solid var(--border);border-radius:6px;">
+    <button class="primary" onclick="submitFeedback()">Submit</button>
+  </div>
+  <div class="row" style="margin-top: 24px; border-top:1px solid var(--border); padding-top:16px;">
+    <button class="secondary" onclick="shareLogs()">Share logs</button>
+    <span class="muted" id="share-result"></span>
+  </div>
+</div>
+
+<div id="naming" class="panel">
+  <pre class="guide" id="naming-guide">Loading…</pre>
+</div>
+
+<div id="settings" class="panel">
+  <div class="row">
+    <button class="secondary" onclick="checkUpdate()">Check for update</button>
+    <span id="update-result" class="muted"></span>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(btn.dataset.tab).classList.add('active');
+    if (btn.dataset.tab === 'naming') loadNamingGuide();
+    if (btn.dataset.tab === 'exceptions') loadExceptions();
+  });
+});
+
+function renderCounts(counts) {
+  const labels = {pending: 'Pending', processing: 'Processing', done: 'Done', exception: 'Exceptions', failed: 'Failed'};
+  const el = document.getElementById('counts');
+  el.innerHTML = '';
+  Object.entries(labels).forEach(([key, label]) => {
+    const n = counts[key] || 0;
+    el.innerHTML += `<div class="count-card"><div class="n">${n}</div><div class="label">${label}</div></div>`;
+  });
+}
+
+async function scanAndQueue() {
+  const r = await pywebview.api.scan_and_queue();
+  renderCounts(r.counts);
+}
+async function runBatch() {
+  await pywebview.api.run_batch_now();
+}
+async function refreshStatus() {
+  const counts = await pywebview.api.get_status();
+  renderCounts(counts);
+}
+async function submitFeedback() {
+  const message = document.getElementById('feedback-text').value;
+  const sku = document.getElementById('feedback-sku').value || null;
+  if (!message.trim()) return;
+  await pywebview.api.submit_feedback(message, sku);
+  document.getElementById('feedback-text').value = '';
+  document.getElementById('feedback-sku').value = '';
+}
+async function shareLogs() {
+  const r = await pywebview.api.share_logs();
+  document.getElementById('share-result').innerText = 'Saved: ' + r.path;
+}
+async function loadNamingGuide() {
+  const md = await pywebview.api.get_naming_guide();
+  document.getElementById('naming-guide').innerText = md;
+}
+async function loadExceptions() {
+  const rows = await pywebview.api.list_exceptions(50);
+  const tbody = document.querySelector('#exceptions-table tbody');
+  tbody.innerHTML = '';
+  rows.filter(r => r.type === 'exception').reverse().forEach(r => {
+    const d = new Date(r.ts * 1000).toLocaleString();
+    tbody.innerHTML += `<tr><td>${d}</td><td>${r.sku || ''}</td><td>${r.reason}</td><td>${r.file || ''}</td></tr>`;
+  });
+}
+async function checkUpdate() {
+  const r = await pywebview.api.check_update();
+  document.getElementById('update-result').innerText = r.ok
+    ? `Latest available: ${r.latest_version}`
+    : `Couldn't check (${r.error})`;
+}
+
+refreshStatus();
+</script>
+
+</body>
+</html>

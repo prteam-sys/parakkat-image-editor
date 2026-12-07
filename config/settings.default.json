@@ -1,0 +1,81 @@
+{
+  "_comment": "Every tunable value for the engine lives here. Nothing in src/ should hardcode a number that could plausibly need tuning later. Sanal's Claude proposes edits to a COPY of this file (settings.local.json) after reading feedback_log.jsonl; Vivek reviews the diff before it ships in an OTA release.",
+  "version": 1,
+
+  "naming_convention": {
+    "pattern": "{sku}__{stage}__{seq}.{ext}",
+    "stage_values": ["raw", "retouched", "shopify", "meta", "instagram"],
+    "sku_regex": "^[A-Za-z0-9]{3,20}$",
+    "example": "PCH59__raw__01.jpg -> PCH59__shopify__01.jpg"
+  },
+
+  "folders": {
+    "incoming_raw": "~/ParakkatImageEditor/incoming",
+    "catalogue_masters": "~/ParakkatImageEditor/catalogue_masters",
+    "output_root": "~/ParakkatImageEditor/output",
+    "exceptions": "~/ParakkatImageEditor/exceptions",
+    "library_raw": "~/ParakkatImageEditor/library/raw",
+    "library_final": "~/ParakkatImageEditor/library/final",
+    "logs": "~/ParakkatImageEditor/logs",
+    "job_state_db": "~/ParakkatImageEditor/.state/jobs.sqlite3"
+  },
+
+  "alignment": {
+    "method": "contour_bbox",
+    "target_fill_ratio": 0.72,
+    "max_rotation_correction_deg": 8,
+    "canvas_size_px": [2000, 2000],
+    "background_sample_border_px": 12,
+    "min_confidence_to_auto_apply": 0.75
+  },
+
+  "retouch": {
+    "shadow_recovery": {
+      "black_point_target": 18,
+      "lift_strength": 0.35,
+      "mask_feather_px": 6,
+      "apply_only_within_subject_mask": true
+    },
+    "highlight_protect": {
+      "white_point_ceiling": 245
+    },
+    "min_confidence_to_auto_apply": 0.70
+  },
+
+  "export_sizes": {
+    "shopify": { "size": [2048, 2048], "format": "jpg", "quality": 92, "background": "white" },
+    "meta": { "size": [1080, 1080], "format": "jpg", "quality": 90, "background": "white" },
+    "instagram": { "size": [1080, 1350], "format": "jpg", "quality": 90, "background": "white" }
+  },
+
+  "fidelity_check": {
+    "method": "orb_keypoint_match_plus_ssim",
+    "orb_min_good_matches": 25,
+    "ssim_min_on_matched_region": 0.55,
+    "action_on_fail": "route_to_exceptions"
+  },
+
+  "job_queue": {
+    "max_parallel_workers": "cpu_count_minus_one",
+    "retry_attempts_on_crash": 1,
+    "heartbeat_interval_sec": 5
+  },
+
+  "exceptions_thresholds": {
+    "alignment_below_confidence": true,
+    "retouch_below_confidence": true,
+    "fidelity_check_failed": true
+  },
+
+  "calibration": {
+    "min_pairs_recommended": 40,
+    "last_calibrated": null,
+    "calibrated_against_library_count": 0
+  },
+
+  "update_feed": {
+    "appcast_url": "https://ecommanagerparakkatjewels.github.io/parakkat-image-editor/appcast.xml",
+    "require_manual_gatekeeper_approval": true,
+    "_note": "Unsigned/unnotarized per the zero-spend decision (2026-12-07). Sanal approves each update once via right-click > Open the first time it runs."
+  }
+}

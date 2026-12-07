@@ -1,0 +1,9 @@
+opencv-python-headless==4.*
+numpy
+scikit-image
+pillow
+pywebview
+pytest
+
+# py2app is macOS-only and only needed for packaging, not for running/testing
+# the engine -- installed separately in the GitHub Actions build job.
