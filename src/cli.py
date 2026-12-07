@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
-from pipeline.state import JobStateDB
-from pipeline.watcher import scan_once
-from pipeline.queue import run_batch
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # src/ importable without PYTHONPATH
+
+from pipeline.state import JobStateDB  # noqa: E402
+from pipeline.watcher import scan_once  # noqa: E402
+from pipeline.queue import run_batch  # noqa: E402
 
 
 def main():
@@ -23,9 +26,19 @@ def main():
     parser.add_argument("--config", required=True, help="Path to settings JSON")
     parser.add_argument("--scan", action="store_true", help="Scan incoming folder and enqueue new files")
     parser.add_argument("--run", action="store_true", help="Run the batch over whatever's queued")
+    parser.add_argument("--calibrate", nargs=3, metavar=("RAW_DIR", "FINAL_DIR", "OUT_DIR"),
+                        help="Fit settings to Sanal's before/after photos (see README > Calibration)")
     args = parser.parse_args()
 
     cfg = json.loads(Path(args.config).read_text())
+    if args.calibrate:
+        from calibration.calibrate import run_calibration
+        raw, final, out = (Path(p) for p in args.calibrate)
+        report = run_calibration(raw, final, cfg, out)
+        print(json.dumps({k: report[k] for k in ("pairing", "finished_photo_fill_ratios", "enough_pairs")}, indent=1))
+        print(f"Wrote {out / 'proposed_settings.local.json'} and calibration_report.json")
+        return
+
     folders = {k: str(Path(v).expanduser()) for k, v in cfg["folders"].items()}
     for p in folders.values():
         if not p.endswith(".sqlite3"):

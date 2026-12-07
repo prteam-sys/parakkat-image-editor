@@ -6,6 +6,16 @@ Finds the product against its (near-uniform) background, straightens it,
 centers it in a square canvas at a consistent fill ratio, and reports a
 confidence score. Low confidence routes to the exceptions queue instead of
 silently shipping a bad crop -- see config.alignment.min_confidence_to_auto_apply.
+
+Background colour is MEASURED from the photo's border, never assumed:
+Parakkat's house style is gold on pure black, and a white-assuming version
+of this module pasted every product as a black box on a white canvas (found
+in the 2026-12-07 real-photo test). The same measured colour is used for the
+canvas, the rotation fill, the retouch mask and the export padding.
+
+A product can be several separate pieces (earring pairs, a necklace set with
+its earrings). The crop covers every significant piece, not just the
+largest -- the largest-only version silently dropped one earring of a pair.
 """
 
 from __future__ import annotations
@@ -23,14 +33,11 @@ class AlignResult:
     rotation_deg: float
     fill_ratio: float
     notes: str = ""
+    pieces: int = 0
 
 
-def _subject_mask(bgr: np.ndarray, border_px: int) -> np.ndarray:
-    """Estimate background color from the image border, then threshold
-    everything that differs from it. Works for the flat/near-white product
-    backgrounds this pipeline assumes; this is the one assumption worth
-    re-checking if background style ever changes."""
-    h, w = bgr.shape[:2]
+def background_color(bgr: np.ndarray, border_px: int) -> np.ndarray:
+    """Median colour of the image border -- the backdrop, whatever colour it is."""
     border = np.concatenate(
         [
             bgr[:border_px, :].reshape(-1, 3),
@@ -39,10 +46,24 @@ def _subject_mask(bgr: np.ndarray, border_px: int) -> np.ndarray:
             bgr[:, -border_px:].reshape(-1, 3),
         ]
     )
-    bg_color = np.median(border, axis=0)
+    return np.median(border, axis=0)
 
-    diff = np.linalg.norm(bgr.astype(np.float32) - bg_color.astype(np.float32), axis=2)
-    thresh = max(18.0, float(np.std(diff)) * 1.5)
+
+def subject_mask(bgr: np.ndarray, cfg: dict) -> np.ndarray:
+    """Everything that differs from the backdrop by more than the backdrop's
+    own noise. The threshold is set from the border's noise level, not from
+    the whole image's spread -- the old spread-based threshold rose with the
+    amount of gold in frame and erased fine chains and shaded gold."""
+    acfg = cfg["alignment"]
+    border_px = acfg["background_sample_border_px"]
+    bg = background_color(bgr, border_px)
+    diff = np.linalg.norm(bgr.astype(np.float32) - bg.astype(np.float32), axis=2)
+    edge = np.concatenate([diff[:border_px].ravel(), diff[-border_px:].ravel(),
+                           diff[:, :border_px].ravel(), diff[:, -border_px:].ravel()])
+    # 90th percentile, not max/99th: a chain running off the frame edge puts
+    # gold in the border sample, and a high percentile then read the gold as
+    # "noise" and erased the whole product (seen on a real catalogue photo).
+    thresh = max(float(acfg["background_diff_threshold"]), float(np.percentile(edge, 90)) * 1.5)
     mask = (diff > thresh).astype(np.uint8) * 255
 
     # Clean up: close small gaps, drop speckle noise.
@@ -52,31 +73,33 @@ def _subject_mask(bgr: np.ndarray, border_px: int) -> np.ndarray:
     return mask
 
 
-def _largest_contour(mask: np.ndarray):
+def product_pieces(mask: np.ndarray, cfg: dict) -> list:
+    """Every contour big enough to be part of the product (a piece at least
+    min_piece_area_ratio of the largest one); smaller blobs are dust."""
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
-        return None
-    return max(contours, key=cv2.contourArea)
+        return []
+    largest = max(cv2.contourArea(c) for c in contours)
+    floor = largest * cfg["alignment"]["min_piece_area_ratio"]
+    return [c for c in contours if cv2.contourArea(c) >= floor]
 
 
 def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
     acfg = cfg["alignment"]
-    border_px = acfg["background_sample_border_px"]
     canvas_w, canvas_h = acfg["canvas_size_px"]
     target_fill = acfg["target_fill_ratio"]
     max_rot = acfg["max_rotation_correction_deg"]
+    bg = background_color(bgr, acfg["background_sample_border_px"])
+    bg_fill = tuple(int(c) for c in bg)
 
-    mask = _subject_mask(bgr, border_px)
-    contour = _largest_contour(mask)
-
-    if contour is None or cv2.contourArea(contour) < (bgr.shape[0] * bgr.shape[1] * 0.01):
+    pieces = product_pieces(subject_mask(bgr, cfg), cfg)
+    total_area = sum(cv2.contourArea(c) for c in pieces)
+    if not pieces or total_area < (bgr.shape[0] * bgr.shape[1] * acfg["min_subject_area_ratio"]):
         # Nothing confidently distinguishable from the background.
-        return AlignResult(
-            image=bgr, confidence=0.0, rotation_deg=0.0, fill_ratio=0.0,
-            notes="no_subject_found",
-        )
+        return AlignResult(image=bgr, confidence=0.0, rotation_deg=0.0, fill_ratio=0.0,
+                           notes="no_subject_found")
 
-    rect = cv2.minAreaRect(contour)
+    rect = cv2.minAreaRect(np.vstack(pieces))
     (cx, cy), (rw, rh), angle = rect
 
     # OpenCV's angle convention: normalize to the smallest correction needed
@@ -95,21 +118,18 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
     if abs(correction) > 0.5 and abs(correction) <= max_rot:
         h, w = bgr.shape[:2]
         M = cv2.getRotationMatrix2D((w / 2, h / 2), correction, 1.0)
-        working = cv2.warpAffine(
-            bgr, M, (w, h), flags=cv2.INTER_CUBIC,
-            borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255),
-        )
+        # Fill the uncovered corners with the measured backdrop: a white fill
+        # on a black photo became "the subject" and broke the crop.
+        working = cv2.warpAffine(bgr, M, (w, h), flags=cv2.INTER_CUBIC,
+                                 borderMode=cv2.BORDER_CONSTANT, borderValue=bg_fill)
         rotation_applied = correction
         # Re-detect on the straightened image for an accurate crop box.
-        mask = _subject_mask(working, border_px)
-        contour = _largest_contour(mask)
-        if contour is None:
-            return AlignResult(
-                image=bgr, confidence=0.0, rotation_deg=0.0, fill_ratio=0.0,
-                notes="lost_subject_after_rotation",
-            )
+        pieces = product_pieces(subject_mask(working, cfg), cfg)
+        if not pieces:
+            return AlignResult(image=bgr, confidence=0.0, rotation_deg=0.0, fill_ratio=0.0,
+                               notes="lost_subject_after_rotation")
 
-    x, y, w, h = cv2.boundingRect(contour)
+    x, y, w, h = cv2.boundingRect(np.vstack(pieces))
 
     # Scale directly off the TIGHT bounding box's limiting dimension so the
     # longer side of the subject lands at exactly target_fill of the
@@ -131,9 +151,21 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
     cropped = working[y:y + h, x:x + w]
     resized = cv2.resize(cropped, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
 
-    canvas = np.full((canvas_h, canvas_w, 3), 255, dtype=np.uint8)
+    # Blend the crop onto a clean backdrop through a soft mask of the product
+    # (plus a small margin) so the crop box's edges never show, even when
+    # the raw backdrop isn't perfectly uniform.
+    piece_mask = np.zeros(working.shape[:2], np.uint8)
+    cv2.drawContours(piece_mask, pieces, -1, 255, thickness=cv2.FILLED)
+    margin = max(3, round(0.01 * limiting_dim))
+    piece_mask = cv2.dilate(piece_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1,) * 2))
+    alpha = cv2.resize(piece_mask[y:y + h, x:x + w], (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+    alpha = cv2.GaussianBlur(alpha, (0, 0), max(1.0, margin * scale / 2)).astype(np.float32)[..., None] / 255.0
+
+    canvas = np.empty((canvas_h, canvas_w, 3), dtype=np.uint8)
+    canvas[:] = bg_fill
     ox, oy = (canvas_w - new_w) // 2, (canvas_h - new_h) // 2
-    canvas[oy:oy + new_h, ox:ox + new_w] = resized
+    region = canvas[oy:oy + new_h, ox:ox + new_w].astype(np.float32)
+    canvas[oy:oy + new_h, ox:ox + new_w] = np.clip(resized * alpha + region * (1 - alpha), 0, 255).astype(np.uint8)
 
     fill_ratio = max(new_w / canvas_w, new_h / canvas_h)
 
@@ -155,4 +187,5 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
         rotation_deg=round(rotation_applied, 2),
         fill_ratio=round(fill_ratio, 3),
         notes="edge_touch" if edge_touch else "",
+        pieces=len(pieces),
     )

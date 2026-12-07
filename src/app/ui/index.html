@@ -37,8 +37,14 @@
   textarea { width: 100%; min-height: 90px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; font-family: inherit; font-size: 13px; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-  pre.guide { white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.5; background: white; padding: 18px; border-radius: 8px; border: 1px solid var(--border); }
+  .guide { font-size: 13px; line-height: 1.5; background: white; padding: 4px 18px 18px; border-radius: 8px; border: 1px solid var(--border); }
+  .guide h2 { font-size: 17px; } .guide h3 { font-size: 14px; margin-top: 20px; }
+  .guide pre, .guide code { font-family: Menlo, Consolas, monospace; font-size: 12px; background: #f3f3f3; border-radius: 4px; padding: 1px 4px; }
+  .guide pre { padding: 8px 10px; }
   .muted { color: #888; font-size: 12px; }
+  .status { font-size: 13px; margin: 4px 0 0; }
+  .status.running { color: var(--maroon); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
 </style>
 </head>
 <body>
@@ -56,16 +62,21 @@
 <div id="dashboard" class="panel active">
   <div class="row">
     <button class="primary" onclick="scanAndQueue()">Scan incoming folder</button>
-    <button class="secondary" onclick="runBatch()">Run batch</button>
-    <button class="secondary" onclick="refreshStatus()">Refresh status</button>
+    <button class="secondary" id="run-btn" onclick="runBatch()">Run batch</button>
   </div>
+  <p class="status" id="status">Loading…</p>
   <div class="counts" id="counts"></div>
-  <p class="muted">Processing runs in the background — safe to close this window mid-batch, it resumes where it left off next time it's opened.</p>
+  <div class="row">
+    <button class="secondary" onclick="openFolder('incoming_raw')">Open incoming folder</button>
+    <button class="secondary" onclick="openFolder('output_root')">Open finished photos</button>
+    <button class="secondary" onclick="openFolder('exceptions')">Open exceptions folder</button>
+  </div>
+  <p class="muted">Processing runs in the background. If the app is closed mid-batch, unfinished photos are picked up again the next time you press Run batch.</p>
 </div>
 
 <div id="exceptions" class="panel">
-  <p class="muted">Anything the tool wasn't confident about lands here instead of shipping silently.</p>
-  <table id="exceptions-table"><thead><tr><th>When</th><th>SKU</th><th>Reason</th><th>File</th></tr></thead><tbody></tbody></table>
+  <p class="muted">Every photo the tool wasn't sure about lands here instead of shipping silently. A copy of each is in the exceptions folder; these are not exported.</p>
+  <table id="exceptions-table"><thead><tr><th>When</th><th>SKU</th><th>Why</th><th>File</th></tr></thead><tbody></tbody></table>
 </div>
 
 <div id="feedback" class="panel">
@@ -74,6 +85,7 @@
   <div class="row" style="margin-top:10px">
     <input id="feedback-sku" placeholder="SKU (optional)" style="padding:8px;border:1px solid var(--border);border-radius:6px;">
     <button class="primary" onclick="submitFeedback()">Submit</button>
+    <span class="muted" id="feedback-result"></span>
   </div>
   <div class="row" style="margin-top: 24px; border-top:1px solid var(--border); padding-top:16px;">
     <button class="secondary" onclick="shareLogs()">Share logs</button>
@@ -82,12 +94,14 @@
 </div>
 
 <div id="naming" class="panel">
-  <pre class="guide" id="naming-guide">Loading…</pre>
+  <div class="guide" id="naming-guide">Loading…</div>
 </div>
 
 <div id="settings" class="panel">
+  <p>You're on version <b id="version">…</b></p>
   <div class="row">
     <button class="secondary" onclick="checkUpdate()">Check for update</button>
+    <button class="primary" id="download-btn" style="display:none" onclick="pywebview.api.open_update_page()">Download update</button>
     <span id="update-result" class="muted"></span>
   </div>
 </div>
@@ -104,27 +118,40 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
   });
 });
 
-function renderCounts(counts) {
-  const labels = {pending: 'Pending', processing: 'Processing', done: 'Done', exception: 'Exceptions', failed: 'Failed'};
+function renderStatus(st) {
+  const labels = {pending: 'Waiting', processing: 'Processing', done: 'Done', exception: 'Exceptions', failed: 'Failed'};
   const el = document.getElementById('counts');
-  el.innerHTML = '';
-  Object.entries(labels).forEach(([key, label]) => {
-    const n = counts[key] || 0;
-    el.innerHTML += `<div class="count-card"><div class="n">${n}</div><div class="label">${label}</div></div>`;
-  });
+  el.replaceChildren(...Object.entries(labels).map(([key, label]) => {
+    const card = document.createElement('div');
+    card.className = 'count-card';
+    card.innerHTML = '<div class="n"></div><div class="label"></div>';
+    card.querySelector('.n').textContent = st.counts[key] || 0;
+    card.querySelector('.label').textContent = label;
+    return card;
+  }));
+  const s = document.getElementById('status');
+  s.textContent = st.running ? 'Batch running…' : (st.counts.pending ? 'Photos waiting: press Run batch.' : 'Idle.');
+  s.className = 'status' + (st.running ? ' running' : '');
+  document.getElementById('run-btn').disabled = st.running;
+  document.getElementById('version').textContent = st.version;
 }
 
+async function refreshStatus() {
+  renderStatus(await pywebview.api.get_status());
+}
 async function scanAndQueue() {
   const r = await pywebview.api.scan_and_queue();
-  renderCounts(r.counts);
+  renderStatus(r);
+  document.getElementById('status').textContent = `Found ${r.queued_new} new photo(s).` + (r.counts.pending ? ' Press Run batch.' : '');
 }
 async function runBatch() {
-  await pywebview.api.run_batch_now();
+  const r = await pywebview.api.run_batch_now();
+  if (!r.started) alertStatus(r.reason);
+  refreshStatus();
 }
-async function refreshStatus() {
-  const counts = await pywebview.api.get_status();
-  renderCounts(counts);
-}
+function alertStatus(msg) { document.getElementById('status').textContent = msg; }
+async function openFolder(name) { await pywebview.api.open_folder(name); }
+
 async function submitFeedback() {
   const message = document.getElementById('feedback-text').value;
   const sku = document.getElementById('feedback-sku').value || null;
@@ -132,32 +159,44 @@ async function submitFeedback() {
   await pywebview.api.submit_feedback(message, sku);
   document.getElementById('feedback-text').value = '';
   document.getElementById('feedback-sku').value = '';
+  document.getElementById('feedback-result').textContent = 'Thanks, saved.';
 }
 async function shareLogs() {
   const r = await pywebview.api.share_logs();
-  document.getElementById('share-result').innerText = 'Saved: ' + r.path;
+  document.getElementById('share-result').textContent = 'Saved (folder opened): ' + r.path;
 }
 async function loadNamingGuide() {
-  const md = await pywebview.api.get_naming_guide();
-  document.getElementById('naming-guide').innerText = md;
+  document.getElementById('naming-guide').innerHTML = await pywebview.api.get_naming_guide();
 }
 async function loadExceptions() {
-  const rows = await pywebview.api.list_exceptions(50);
+  const rows = await pywebview.api.list_exceptions(200);
   const tbody = document.querySelector('#exceptions-table tbody');
-  tbody.innerHTML = '';
-  rows.filter(r => r.type === 'exception').reverse().forEach(r => {
-    const d = new Date(r.ts * 1000).toLocaleString();
-    tbody.innerHTML += `<tr><td>${d}</td><td>${r.sku || ''}</td><td>${r.reason}</td><td>${r.file || ''}</td></tr>`;
-  });
+  tbody.replaceChildren(...rows.reverse().map(r => {
+    const tr = document.createElement('tr');
+    for (const v of [new Date(r.ts * 1000).toLocaleString(), r.sku || '', r.reason, (r.file || '').split(/[\\/]/).pop()]) {
+      const td = document.createElement('td');
+      td.textContent = v;  // text, never HTML: file names come from disk
+      tr.appendChild(td);
+    }
+    return tr;
+  }));
+  if (!rows.length) tbody.innerHTML = '<tr><td colspan="4" class="muted">Nothing here.</td></tr>';
 }
 async function checkUpdate() {
+  const out = document.getElementById('update-result');
+  out.textContent = 'Checking…';
   const r = await pywebview.api.check_update();
-  document.getElementById('update-result').innerText = r.ok
-    ? `Latest available: ${r.latest_version}`
-    : `Couldn't check (${r.error})`;
+  document.getElementById('download-btn').style.display = r.ok && r.update_available ? '' : 'none';
+  out.textContent = !r.ok ? `Couldn't check: ${r.error}`
+    : r.update_available ? `Version ${r.latest_version} is available.` : `You're up to date (${r.current_version}).`;
 }
 
-refreshStatus();
+// pywebview injects its API after the page loads; wait for it, then keep the
+// dashboard live (every 2 s) so Sanal never has to press a Refresh button.
+window.addEventListener('pywebviewready', () => {
+  refreshStatus();
+  setInterval(() => { if (!document.hidden) refreshStatus(); }, 2000);
+});
 </script>
 
 </body>

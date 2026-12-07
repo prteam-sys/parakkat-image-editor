@@ -38,10 +38,11 @@ class Job:
 
 
 class JobStateDB:
-    """One writer process model: the queue owns this. Workers report back
-    through a multiprocessing.Queue (see queue.py) rather than opening
-    their own connection, so SQLite's single-writer limitation is a
-    non-issue."""
+    """Every call opens its own short connection, so worker threads can
+    share one database safely; SQLite's 30s busy timeout serialises writes.
+    claim_next is a single UPDATE, so two workers can never claim the same
+    job (the old SELECT-then-UPDATE let them, and every photo got processed
+    twice)."""
 
     def __init__(self, db_path: Path):
         db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -58,34 +59,43 @@ class JobStateDB:
         finally:
             conn.close()
 
-    def enqueue_if_new(self, path: str) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO jobs (path, status) VALUES (?, 'pending')", (path,)
-            )
-
-    def claim_next(self) -> Optional[Job]:
-        """Atomically claim one pending job, including jobs stuck in
-        'processing' from a previous crash (attempts < 2 only, to avoid an
-        infinite retry loop on a genuinely poisonous file)."""
+    def enqueue_if_new(self, path: str) -> bool:
+        """True if the file was new (and is now queued)."""
         with self._connect() as conn:
             cur = conn.execute(
-                """
-                SELECT path, status, attempts, sku FROM jobs
-                WHERE status = 'pending'
-                   OR (status = 'processing' AND attempts < 2)
-                ORDER BY rowid LIMIT 1
-                """
+                "INSERT OR IGNORE INTO jobs (path, status) VALUES (?, 'pending')", (path,)
             )
-            row = cur.fetchone()
-            if row is None:
-                return None
-            path, status, attempts, sku = row
+            return cur.rowcount == 1
+
+    def requeue_interrupted(self, max_attempts: int = 2) -> None:
+        """Call once when a batch starts, before any worker runs: anything
+        still marked 'processing' was cut off by a crash, force-quit or sleep.
+        Put it back in the queue, unless it has already been tried
+        max_attempts times (a file that crashes the engine every time must
+        not loop forever)."""
+        with self._connect() as conn:
             conn.execute(
-                "UPDATE jobs SET status='processing', attempts=?, claimed_at=? WHERE path=?",
-                (attempts + 1, time.time(), path),
+                "UPDATE jobs SET status='failed', last_error='interrupted twice, gave up', finished_at=? "
+                "WHERE status='processing' AND attempts >= ?", (time.time(), max_attempts),
             )
-            return Job(path=path, status="processing", attempts=attempts + 1, sku=sku)
+            conn.execute("UPDATE jobs SET status='pending' WHERE status='processing'")
+
+    def claim_next(self) -> Optional[Job]:
+        """Atomically claim one pending job (one statement: no other worker
+        can claim it between the pick and the update)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                UPDATE jobs SET status='processing', attempts=attempts+1, claimed_at=?
+                WHERE path = (SELECT path FROM jobs WHERE status='pending' ORDER BY rowid LIMIT 1)
+                RETURNING path, attempts, sku
+                """,
+                (time.time(),),
+            ).fetchall()  # fetchall, not fetchone: the statement must finish before commit
+            if not row:
+                return None
+            path, attempts, sku = row[0]
+            return Job(path=path, status="processing", attempts=attempts, sku=sku)
 
     def mark_done(self, path: str, sku: str, result_json: str) -> None:
         with self._connect() as conn:

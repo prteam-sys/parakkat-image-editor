@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.2.0 — fixes from the first real-photo test (2026-12-07)
+
+Tested on 16 real products from parakkatjewels.com (bangles, necklace sets,
+earrings, rings, idols, bracelet, anklet, mangalsutra), made into tilted,
+off-centre "raws". 0.1.0 finished **0 of 16** correctly; 0.2.0 finishes
+**15 of 16**. The remaining one was tilted right at the 8° limit and is
+correctly sent to Exceptions. Still **not calibrated** against Sanal's real
+raw/finished pairs.
+
+### Fixed
+- **Black backdrops**: Parakkat's photos are gold on pure black, but the
+  engine assumed white. It pasted every product as a black box on a white
+  canvas, filled rotated corners with white (which broke the crop), lifted
+  the black backdrop to grey (84% of the frame) and exported on white.
+  The backdrop colour is now measured from each photo's border and used
+  for the canvas, rotation fill, retouch mask and export padding (`auto`).
+- **Missing pieces**: the crop kept only the largest piece, dropping one
+  earring of every pair and the earrings of every necklace set, all with
+  high confidence. It now keeps every significant piece.
+- **Fidelity check passed broken output**: it counted raw descriptor matches
+  (300+ on wrong crops), and ran SSIM on a flattened pixel list. It now
+  counts geometrically consistent matches, measures SSIM over the product
+  area, and checks **coverage** of the catalogue photo's silhouette, which
+  catches a missing piece.
+- **Product detection threshold** rose with the amount of gold in frame,
+  which erased fine chains, and a chain running off a catalogue photo's
+  edge erased the whole product. It is now set from the backdrop's own noise.
+- **Real SKUs rejected**: Shopify SKUs contain hyphens and dots
+  (`PGB27-22-091`, `PGGBR4-20.5-094`). Every one was a "bad filename".
+- **Every photo processed twice**: workers re-claimed jobs other workers
+  were still on. Claiming is now one atomic UPDATE; interrupted jobs are
+  re-queued only when a new batch starts.
+- **Exceptions invisible**: nothing ever wrote to the log the Exceptions tab
+  reads, and nothing was put in `exceptions/`. Both happen now, with
+  plain-language reasons.
+- **App crashed on launch** (`No module named 'pipeline'`) from its own
+  entry point, and the Mac bundle would have looked for its settings
+  outside the bundle. py2app now includes the engine's packages.
+- **Settings**: the first launch copied every default into
+  `settings.local.json`, which would have pinned old values forever and
+  crashed on any setting added later. The local file is now layered over
+  the shipped defaults.
+- Retouch rewrote untouched pixels through a lossy colour round trip; it now
+  writes back only the pixels it lifts. Exports are written then renamed,
+  so a crash can't leave a half-written image in `output/`.
+
+### Changed
+- Batch workers are threads, not processes (OpenCV releases the GIL; avoids
+  multiprocessing's fragile re-launch inside a frozen .app).
+- Updates: the never-wired Sparkle/appcast plan (placeholder build steps,
+  feed URL on the wrong GitHub account) is replaced by a GitHub Releases
+  check with a download button. Needs releases readable without a login.
+- macOS build workflow moved to `.github/workflows/`. It runs tests, builds,
+  ad-hoc signs and self-tests the built `.app`, and releases on tags.
+- App: the Dashboard loads on open and updates live, Run batch can't be
+  started twice, there are buttons to open folders, the Naming guide is
+  formatted (it showed raw markdown) and says to use the real Shopify SKU.
+- Calibration is now one command (`cli.py --calibrate RAW FINAL OUT`). It
+  also aligns pairs before comparing them, which the old steps never did,
+  and measures Sanal's framing. Verified on the 16 test pairs: all paired
+  correctly. Store photos fill ~68% of the frame (placeholder was 72%).
+
 ## 0.1.0 — initial build (2026-12-07)
 
 First working version of the engine, batch pipeline, and app shell. Built

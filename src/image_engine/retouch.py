@@ -21,6 +21,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .align import subject_mask
+
 
 @dataclass
 class RetouchResult:
@@ -30,22 +32,15 @@ class RetouchResult:
     notes: str = ""
 
 
-def _subject_mask_from_canvas(bgr: np.ndarray, white_threshold: int = 248) -> np.ndarray:
-    """After align.align_and_crop, background is flat white padding -- this
-    is a cheap, reliable way to get the subject mask again without
-    re-running contour detection."""
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    mask = (gray < white_threshold).astype(np.uint8) * 255
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
-    return mask
-
-
-def _feather(mask: np.ndarray, feather_px: int) -> np.ndarray:
+def _feather_inside(mask: np.ndarray, feather_px: int) -> np.ndarray:
+    """Soft edge that fades INWARD only: never above the hard mask, so the
+    backdrop right next to the product is never touched (on a black
+    backdrop an outward feather left a grey halo around every piece)."""
+    hard = mask.astype(np.float32) / 255.0
     if feather_px <= 0:
-        return mask.astype(np.float32) / 255.0
-    blurred = cv2.GaussianBlur(mask, (0, 0), sigmaX=feather_px)
-    return blurred.astype(np.float32) / 255.0
+        return hard
+    blurred = cv2.GaussianBlur(mask, (0, 0), sigmaX=feather_px).astype(np.float32) / 255.0
+    return np.minimum(blurred, hard)
 
 
 def smooth_reflections(bgr: np.ndarray, cfg: dict) -> RetouchResult:
@@ -53,12 +48,18 @@ def smooth_reflections(bgr: np.ndarray, cfg: dict) -> RetouchResult:
     shadow_cfg = rcfg["shadow_recovery"]
     white_ceiling = rcfg["highlight_protect"]["white_point_ceiling"]
 
-    mask = _subject_mask_from_canvas(bgr)
+    # Same backdrop-relative mask alignment uses. The old "anything darker
+    # than white" mask counted a whole black backdrop as product and lifted
+    # it to grey (84% of the frame on a real store photo).
+    # ponytail: on a black backdrop, gaps in filigree are backdrop seen
+    # through the piece; the mask's gap-closing can let them be lifted
+    # slightly. Check on Sanal's real raws during calibration.
+    mask = subject_mask(bgr, cfg)
     if cv2.countNonZero(mask) < 100:
         return RetouchResult(image=bgr, confidence=0.0, shadow_pixels_lifted_pct=0.0,
                               notes="no_subject_mask")
 
-    alpha = _feather(mask, shadow_cfg["mask_feather_px"]) if shadow_cfg["apply_only_within_subject_mask"] else np.ones(mask.shape, dtype=np.float32)
+    alpha = _feather_inside(mask, shadow_cfg["mask_feather_px"]) if shadow_cfg["apply_only_within_subject_mask"] else np.ones(mask.shape, dtype=np.float32)
 
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
     L = lab[:, :, 0]  # 0-255 range in OpenCV's 8-bit LAB
@@ -92,9 +93,13 @@ def smooth_reflections(bgr: np.ndarray, cfg: dict) -> RetouchResult:
     lifted = lift_amount > 0
     L_new = np.where(lifted, np.clip(L + lift_amount, 0, white_ceiling), L)
     lab[:, :, 0] = L_new
-    result = cv2.cvtColor(lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
+    converted = cv2.cvtColor(np.clip(np.round(lab), 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+    # BGR->LAB->BGR isn't lossless, so only write back pixels this step lifted;
+    # every other pixel stays bit-identical to the input.
+    result = np.where(lifted[..., None], converted, bgr)
 
-    lifted_pct = float(np.mean(shadow_region > 0.05)) * 100.0
+    # Share of the PRODUCT that was lifted (not of the whole frame).
+    lifted_pct = float(np.mean(shadow_region[mask > 0] > 0.05)) * 100.0
 
     # Confidence: if almost nothing in the subject was actually below the
     # black target, there was nothing meaningful to fix -- that's fine, not

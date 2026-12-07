@@ -2,7 +2,12 @@
 Naming convention: single source of truth.
 
 Pattern (from config): {sku}__{stage}__{seq}.{ext}
-Example:  PCH59__raw__01.jpg  ->  PCH59__shopify__01.jpg
+Example:  PGB27-22-091__raw__01.jpg  ->  PGB27-22-091__shopify__01.jpg
+
+SKU = the product's real Shopify SKU. Those contain hyphens and dots
+(PGB27-22-091, PGGBR4-20.5-094); an earlier letters-and-digits-only rule
+rejected every real SKU. Underscores stay forbidden so "__" can only ever
+be the separator.
 
 Every module that writes a file calls `build_filename()` here instead of
 formatting strings itself, so the convention can never drift between
@@ -23,6 +28,9 @@ from pathlib import Path
 from typing import Optional
 
 
+SKU_REGEX = r"[A-Za-z0-9][A-Za-z0-9.\-]{1,39}"
+
+
 class NamingError(ValueError):
     pass
 
@@ -40,20 +48,19 @@ class ParsedName:
 
 
 def _pattern_regex(cfg: dict) -> re.Pattern:
-    sku_re = cfg["naming_convention"]["sku_regex"]
     stages = "|".join(re.escape(s) for s in cfg["naming_convention"]["stage_values"])
     # {sku}__{stage}__{seq}.{ext}
     return re.compile(
-        rf"^(?P<sku>{sku_re[1:-1]})__(?P<stage>{stages})__(?P<seq>[0-9]{{1,4}})\.(?P<ext>[A-Za-z0-9]+)$"
+        rf"^(?P<sku>{SKU_REGEX})__(?P<stage>{stages})__(?P<seq>[0-9]{{1,4}})\.(?P<ext>[A-Za-z0-9]+)$"
     )
 
 
 def build_filename(sku: str, stage: str, seq: str | int, ext: str) -> str:
     sku = sku.strip().upper()
-    if not re.match(r"^[A-Za-z0-9]{3,20}$", sku):
+    if not re.fullmatch(SKU_REGEX, sku):
         raise NamingError(
-            f"SKU '{sku}' doesn't look like a product code (3-20 letters/numbers, "
-            f"no spaces or symbols). Example of a valid SKU: PCH59."
+            f"SKU '{sku}' doesn't look like a product code (letters, numbers, "
+            f"hyphens and dots only). Example of a valid SKU: PGB27-22-091."
         )
     seq_str = str(seq).zfill(2)
     ext = ext.lower().lstrip(".")
@@ -76,48 +83,39 @@ def is_valid(name: str, cfg: dict) -> bool:
 
 # --- Content for the in-app "Naming & Folders" guide tab -------------------
 # Plain language, written for Sanal, not for a developer. The UI renders
-# this verbatim so there is exactly one copy of the rules anywhere.
+# this HTML as-is so there is exactly one copy of the rules anywhere.
 
-GUIDE_MARKDOWN = """
-# Naming & Folders — how files move through the tool
+GUIDE_HTML = """
+<h2>Naming &amp; Folders: how files move through the tool</h2>
 
-## The one rule that matters
+<h3>The one rule that matters</h3>
+<p>Every file name starts with the product's <b>SKU, exactly as it appears in
+Shopify</b> (hyphens and dots included). Nothing else works without this.</p>
+<pre>{SKU}__raw__{number}.jpg</pre>
+<p>That is two underscores on each side of <code>raw</code>.</p>
 
-Every file name starts with the **product code (SKU)** — the same code you'd
-see on the product tag or in Shopify. Nothing else works without this.
+<p><b>Example:</b> a bangle with SKU <code>PGB27-22-091</code></p>
+<ul>
+  <li><code>PGB27-22-091__raw__01.jpg</code>: what you drop in (Neuroviz output, before editing)</li>
+  <li><code>PGB27-22-091__shopify__01.jpg</code>: finished, Shopify size</li>
+  <li><code>PGB27-22-091__meta__01.jpg</code>: finished, Meta ad size</li>
+  <li><code>PGB27-22-091__instagram__01.jpg</code>: finished, Instagram size</li>
+</ul>
+<p>If a product has more than one shot, number them <code>01</code>, <code>02</code>, <code>03</code>…</p>
 
-```
-{SKU}__{stage}__{number}.{filetype}
-```
+<h3>Folders</h3>
+<p>All inside the <b>ParakkatImageEditor</b> folder in your home folder.</p>
+<table>
+  <tr><th>Folder</th><th>What goes in it</th></tr>
+  <tr><td><code>incoming</code></td><td>Drop raw Neuroviz output here, named as above, then press <i>Scan incoming folder</i> and <i>Run batch</i>.</td></tr>
+  <tr><td><code>catalogue_masters</code></td><td>One finished reference photo per product, named with just the SKU, e.g. <code>PGB27-22-091.jpg</code>. Used to catch mistakes. Without one, a photo is still processed but cannot be double-checked.</td></tr>
+  <tr><td><code>output</code></td><td>Finished, ready-to-use images land here automatically, sorted into <code>shopify</code>, <code>meta</code> and <code>instagram</code>.</td></tr>
+  <tr><td><code>exceptions</code></td><td>A copy of every photo the tool wasn't sure about. The <i>Exceptions</i> tab says why. These need your eyes and are not exported.</td></tr>
+</table>
 
-**Example:** a chain with product code `PCH59` —
-
-- `PCH59__raw__01.jpg`       (straight out of Neuroviz, before editing)
-- `PCH59__retouched__01.jpg` (after this tool's alignment + retouch pass)
-- `PCH59__shopify__01.jpg`   (final export, Shopify size)
-- `PCH59__meta__01.jpg`      (final export, Meta ad size)
-- `PCH59__instagram__01.jpg` (final export, Instagram size)
-
-If a product has more than one shot, number them `01`, `02`, `03`...
-
-## Folders
-
-| Folder | What goes in it |
-|---|---|
-| `incoming/` | Drop raw Neuroviz output here. The tool watches this folder. |
-| `catalogue_masters/` | One reference photo per SKU — what the real product looks like on Shopify. Used to catch mistakes. |
-| `output/` | Finished, ready-to-use exports land here automatically, already sorted and named. |
-| `exceptions/` | Anything the tool wasn't confident about. Needs your eyes before it ships. |
-
-## Why this matters
-
-Without the SKU in the filename, the tool has no way to know which
-catalogue photo to check a product against, or which finished folder a file
-belongs in. A misnamed file doesn't get silently guessed at — it gets
-stopped and shown to you in Exceptions with a note saying what's wrong.
-
-## What the tool does on its own
-
-Every file the tool produces is named and filed this same way, automatically —
-you'll never need to manually sort or rename an output.
+<h3>Why this matters</h3>
+<p>Without the SKU in the file name, the tool can't tell which catalogue photo
+to check against or how to name the finished files. A misnamed file is never
+guessed at: it goes to Exceptions with a note saying what's wrong. Rename it
+in <code>incoming</code> and scan again.</p>
 """

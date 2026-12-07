@@ -17,6 +17,7 @@ app can read.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 from typing import Literal
@@ -49,9 +50,12 @@ def log_feedback(logs_dir: Path, *, message: str, related_sku: str | None = None
     _append(logs_dir, entry)
 
 
+_append_lock = threading.Lock()  # batch worker threads all append to the same file
+
+
 def _append(logs_dir: Path, entry: dict) -> None:
     path = _log_path(logs_dir)
-    with path.open("a", encoding="utf-8") as f:
+    with _append_lock, path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
 
 
@@ -59,8 +63,12 @@ def read_recent(logs_dir: Path, limit: int = 200) -> list[dict]:
     path = _log_path(logs_dir)
     if not path.exists():
         return []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    out = [json.loads(line) for line in lines[-limit:]]
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines()[-limit:]:
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue  # a line cut short by a crash must not break the Exceptions tab
     return out
 
 

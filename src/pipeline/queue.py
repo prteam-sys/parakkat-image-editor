@@ -1,24 +1,39 @@
 """
-Background worker pool. Processes the job-state DB's pending queue across
-multiple processes in parallel so a big batch doesn't freeze the UI or
-take forever. Each worker runs the full per-image pipeline (align ->
-retouch -> fidelity check -> export) and reports outcome back through
-state.py, never by holding anything only in memory.
+Background worker pool. Processes the job-state DB's pending queue in
+parallel so a big batch doesn't freeze the UI or take forever. Each worker
+runs the full per-image pipeline (align -> retouch -> fidelity check ->
+export) and reports outcome back through state.py, never by holding
+anything only in memory.
+
+Workers are threads, not processes: OpenCV and NumPy release the GIL for
+the heavy pixel work, so threads still use every core, and they avoid
+multiprocessing's re-launch-the-executable step, which is fragile inside a
+frozen py2app .app bundle.
+
+Anything that doesn't come out "done" is written to the feedback log (what
+the app's Exceptions tab shows) and a copy of the raw file is put in the
+exceptions folder, so Sanal can see every photo that needs his eyes.
 """
 
 from __future__ import annotations
 
 import json
-import multiprocessing as mp
 import os
+import shutil
+import threading
+import time
 import traceback
 from pathlib import Path
 from typing import Callable
 
 import cv2
+import numpy as np
 
+from app import feedback_log
 from image_engine import align, retouch, export, fidelity, naming
 from pipeline.state import JobStateDB
+
+MASTER_EXTENSIONS = (".jpg", ".jpeg", ".png", ".tif", ".tiff")
 
 
 def _worker_count(cfg: dict) -> int:
@@ -28,44 +43,66 @@ def _worker_count(cfg: dict) -> int:
     return int(setting)
 
 
+def read_image(path: Path):
+    """cv2.imread can't open non-ASCII paths on Windows; decoding bytes can."""
+    try:
+        return cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
+    except OSError:
+        return None
+
+
+def find_master(masters_dir: Path, sku: str) -> Path | None:
+    """Catalogue photo named with the full SKU (PGB27-22-091.jpg), or failing
+    that the design code before the first hyphen (PGB27.jpg)."""
+    for stem in dict.fromkeys([sku, sku.split("-")[0]]):
+        for ext in MASTER_EXTENSIONS:
+            for candidate in (masters_dir / f"{stem}{ext}", masters_dir / f"{stem}{ext.upper()}"):
+                if candidate.exists():
+                    return candidate
+    return None
+
+
 def process_one(path: Path, cfg: dict, folders: dict) -> dict:
-    """Runs the full pipeline on a single file. Pure function (no shared
-    state) so it's safe to run in a worker process. Returns a result dict;
-    never raises for an expected failure mode -- those become 'exception'
+    """Runs the full pipeline on a single file. No shared state, so it's
+    safe to run on several threads at once. Returns a result dict; never
+    raises for an expected failure mode -- those become 'exception'
     outcomes, not crashed workers."""
     parsed = naming.parse_filename(path.name, cfg)
     if parsed is None:
-        return {"status": "exception", "sku": None, "reason": f"bad_filename: {path.name}"}
+        return {"status": "exception", "sku": None,
+                "reason": "File name doesn't follow SKU__raw__01.jpg (see Naming & Folders)"}
 
-    bgr = cv2.imread(str(path))
+    bgr = read_image(path)
     if bgr is None:
-        return {"status": "exception", "sku": parsed.sku, "reason": "unreadable_image"}
+        return {"status": "exception", "sku": parsed.sku, "reason": "Couldn't open the image file"}
 
     align_result = align.align_and_crop(bgr, cfg)
     if align_result.confidence < cfg["alignment"]["min_confidence_to_auto_apply"]:
         return {
             "status": "exception", "sku": parsed.sku,
-            "reason": f"low_alignment_confidence ({align_result.confidence}) notes={align_result.notes}",
+            "reason": f"Unsure about the crop/alignment (confidence {align_result.confidence}"
+                      f"{', ' + align_result.notes if align_result.notes else ''})",
         }
 
     retouch_result = retouch.smooth_reflections(align_result.image, cfg)
     if retouch_result.confidence < cfg["retouch"]["min_confidence_to_auto_apply"]:
         return {
             "status": "exception", "sku": parsed.sku,
-            "reason": f"low_retouch_confidence ({retouch_result.confidence}) notes={retouch_result.notes}",
+            "reason": f"Unsure about the reflection retouch (confidence {retouch_result.confidence}, "
+                      f"{retouch_result.shadow_pixels_lifted_pct}% of the product lifted)",
         }
 
-    master_path = Path(folders["catalogue_masters"]).expanduser() / f"{parsed.sku}.jpg"
-    if master_path.exists():
-        master = cv2.imread(str(master_path))
+    master_path = find_master(Path(folders["catalogue_masters"]).expanduser(), parsed.sku)
+    fid = None  # no master on file yet -- not a failure, just unverifiable; recorded in the result
+    if master_path is not None:
+        master = read_image(master_path)
+        if master is None:
+            return {"status": "exception", "sku": parsed.sku,
+                    "reason": f"Couldn't open catalogue photo {master_path.name}"}
         fid = fidelity.check_against_master(retouch_result.image, master, cfg)
         if not fid.passed:
-            return {
-                "status": "exception", "sku": parsed.sku,
-                "reason": f"fidelity_check_failed: {fid.notes}",
-            }
-    else:
-        fid = None  # no master on file yet -- not a failure, just unverifiable; logged, not blocked
+            return {"status": "exception", "sku": parsed.sku,
+                    "reason": f"Doesn't match catalogue photo: {fid.notes}"}
 
     output_root = Path(folders["output_root"]).expanduser()
     written = export.export_all(retouch_result.image, parsed.sku, parsed.seq, output_root, cfg)
@@ -75,9 +112,31 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
         "sku": parsed.sku,
         "align_confidence": align_result.confidence,
         "retouch_confidence": retouch_result.confidence,
+        "pieces": align_result.pieces,
         "fidelity_checked": fid is not None,
+        "fidelity": None if fid is None else {"matches": fid.good_matches, "ssim": fid.ssim_on_matched_region,
+                                              "coverage": fid.coverage},
         "exports": [str(p) for p in written],
     }
+
+
+def _route_to_exceptions(path: Path, sku: str | None, reason: str, folders: dict) -> None:
+    """Make an exception visible: a line in the log the Exceptions tab reads,
+    plus a copy of the raw file in exceptions/ (a copy, so nothing is ever
+    lost if this step itself fails)."""
+    copied = ""
+    exceptions_dir = folders.get("exceptions")
+    if exceptions_dir:
+        try:
+            dest = Path(exceptions_dir).expanduser() / path.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, dest)
+            copied = str(dest)
+        except OSError:
+            pass
+    if folders.get("logs"):
+        feedback_log.log_exception(Path(folders["logs"]).expanduser(), sku=sku, reason=reason,
+                                   file_path=copied or str(path))
 
 
 def _worker_loop(db_path: Path, cfg: dict, folders: dict):
@@ -86,38 +145,39 @@ def _worker_loop(db_path: Path, cfg: dict, folders: dict):
         job = db.claim_next()
         if job is None:
             return
+        path = Path(job.path)
         try:
-            result = process_one(Path(job.path), cfg, folders)
+            result = process_one(path, cfg, folders)
             if result["status"] == "done":
                 db.mark_done(job.path, result["sku"], json.dumps(result))
             else:
                 db.mark_exception(job.path, result.get("sku"), result["reason"])
+                _route_to_exceptions(path, result.get("sku"), result["reason"], folders)
         except Exception:  # noqa: BLE001 -- a worker crash must not take the batch down
             db.mark_failed(job.path, traceback.format_exc(limit=5))
+            _route_to_exceptions(path, None, "The tool crashed on this photo (details in Share logs)", folders)
 
 
 def run_batch(db_path: Path, cfg: dict, folders: dict, on_progress: Callable[[dict], None] | None = None):
     """Spins up the worker pool, waits for the queue to drain, then returns
     final counts. `on_progress` (optional) gets polled counts for a UI
-    status bar -- polling the DB, not shared memory, keeps this safe across
-    process boundaries."""
-    n_workers = _worker_count(cfg)
-    procs = [
-        mp.Process(target=_worker_loop, args=(db_path, cfg, folders))
-        for _ in range(n_workers)
-    ]
-    for p in procs:
-        p.start()
-
+    status bar. Only one batch may run against a database at a time (the
+    app enforces this); requeue_interrupted assumes no worker is live."""
     db = JobStateDB(db_path)
-    if on_progress:
-        import time
-        interval = cfg["job_queue"]["heartbeat_interval_sec"]
-        while any(p.is_alive() for p in procs):
-            on_progress(db.counts())
-            time.sleep(interval)
+    db.requeue_interrupted(max_attempts=cfg["job_queue"]["retry_attempts_on_crash"] + 1)
 
-    for p in procs:
-        p.join()
+    workers = [
+        threading.Thread(target=_worker_loop, args=(db_path, cfg, folders), daemon=True)
+        for _ in range(_worker_count(cfg))
+    ]
+    for t in workers:
+        t.start()
+
+    interval = cfg["job_queue"]["heartbeat_interval_sec"]
+    while any(t.is_alive() for t in workers):
+        if on_progress:
+            on_progress(db.counts())
+        for t in workers:
+            t.join(timeout=interval)
 
     return db.counts()

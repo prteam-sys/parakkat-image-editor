@@ -1,0 +1,72 @@
+# Builds the macOS app on GitHub's Mac runner (nobody needs a Mac to build).
+#   - any push that touches the app's code: build + self-test, zip kept as a
+#     downloadable workflow artifact (nothing is published)
+#   - a version tag (git tag v0.2.0 && git push origin v0.2.0): the same, plus
+#     a GitHub Release, which is what the app's "Check for update" button reads
+name: Build macOS app
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["**"]
+    paths: ["src/**", "config/**", "packaging/**", "tests/**", "requirements.txt", ".github/workflows/build-macos.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest  # Apple Silicon. An Intel Mac needs an Intel runner build.
+    permissions:
+      contents: write  # only used by the release step
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt py2app
+
+      - name: Run tests
+        run: python -m pytest tests/ -q
+
+      - name: Read app version
+        id: v
+        run: echo "version=$(cd src && python -c 'from app import __version__; print(__version__)')" >> "$GITHUB_OUTPUT"
+
+      - name: Tag must match the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "${GITHUB_REF_NAME#v}" = "${{ steps.v.outputs.version }}"
+
+      - name: Build .app
+        working-directory: packaging/macos
+        run: python setup.py py2app
+
+      - name: Ad-hoc sign (free; Apple Silicon refuses to run code with a broken signature)
+        working-directory: packaging/macos/dist
+        run: |
+          codesign --force --deep --sign - *.app
+          codesign --verify --deep --strict *.app
+
+      - name: Self-test the built app (runs one photo through the bundled pipeline)
+        working-directory: packaging/macos/dist
+        run: |
+          APP="$(ls -d *.app | head -1)"
+          EXE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+          "$APP/Contents/MacOS/$EXE" --selftest
+
+      - name: Zip
+        working-directory: packaging/macos/dist
+        run: ditto -c -k --sequesterRsrc --keepParent *.app "ParakkatImageEditor-${{ steps.v.outputs.version }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ParakkatImageEditor-${{ steps.v.outputs.version }}-macos
+          path: packaging/macos/dist/*.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: packaging/macos/dist/*.zip
+          body: "See CHANGELOG.md for what changed. Install: unzip, drag to Applications, then see README > Installing on Sanal's Mac."

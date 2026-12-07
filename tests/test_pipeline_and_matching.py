@@ -7,6 +7,7 @@ docstring for why.
 
 import json
 import shutil
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -51,9 +52,9 @@ def test_watcher_enqueues_only_raw_files(tmp_path):
     counts = db.counts()
     assert counts["pending"] == 4
 
-    # Re-scanning must not double-enqueue.
+    # Re-scanning must not double-enqueue, and reports 0 NEW files.
     n2 = scan_once(incoming, db)
-    assert n2 == 4  # still "sees" 4 files, but enqueue_if_new is a no-op for known ones
+    assert n2 == 0
     assert db.counts()["pending"] == 4
 
 
@@ -89,28 +90,61 @@ def test_batch_run_routes_bad_filename_to_exception(tmp_path):
 
 
 def test_batch_is_resumable_after_simulated_crash(tmp_path):
-    """Simulates a crash mid-batch: a job stuck in 'processing' with only
-    1 prior attempt must be picked back up by claim_next, not stuck forever,
-    and must not be retried indefinitely (attempts < 2 cap)."""
+    """Simulates a crash mid-batch: a job left in 'processing' must be picked
+    back up when the next batch starts (requeue_interrupted), never while a
+    batch may still be working on it, and must not be retried forever
+    (poison-file cap of 2 attempts)."""
     db = JobStateDB(tmp_path / "jobs.sqlite3")
     db.enqueue_if_new("/fake/path/PCH59__raw__01.jpg")
 
     job = db.claim_next()
-    assert job is not None
-    assert job.attempts == 1
+    assert job is not None and job.attempts == 1
     # Simulate crash: never call mark_done/mark_exception/mark_failed.
 
-    # A fresh "worker" (new claim_next call, as if the process restarted)
-    # should be able to pick this job back up since attempts < 2.
-    resumed = db.claim_next()
-    assert resumed is not None
-    assert resumed.path == job.path
-    assert resumed.attempts == 2
+    # Within a running batch, a job another worker holds is NOT re-claimed
+    # (the old behaviour re-claimed it, so every photo was processed twice).
+    assert db.claim_next() is None
 
-    # Now it's hit the retry cap -- a third claim must NOT return it again
-    # (poison-file protection: don't loop forever on one bad file).
-    third = db.claim_next()
-    assert third is None
+    db.requeue_interrupted()  # next batch starts
+    resumed = db.claim_next()
+    assert resumed is not None and resumed.path == job.path and resumed.attempts == 2
+
+    db.requeue_interrupted()  # crashed again: hit the cap, give up
+    assert db.claim_next() is None
+    assert db.counts() == {"failed": 1}
+
+
+def test_batch_processes_each_photo_once_and_reports_exceptions(tmp_path):
+    """Several workers, several photos: each photo is claimed exactly once,
+    and every exception is both logged (what the Exceptions tab shows) and
+    copied into the exceptions folder."""
+    incoming = tmp_path / "incoming"
+    incoming.mkdir()
+    for f in FIXTURES_DIR.glob("*__raw__*.jpg"):
+        shutil.copy(f, incoming / f.name)
+    shutil.copy(FIXTURES_DIR / "PCH59__raw__01.jpg", incoming / "IMG_1234.jpg")  # misnamed
+    folders = {
+        "incoming_raw": str(incoming),
+        "catalogue_masters": str(tmp_path / "no_masters"),
+        "output_root": str(tmp_path / "output"),
+        "exceptions": str(tmp_path / "exceptions"),
+        "logs": str(tmp_path / "logs"),
+        "job_state_db": str(tmp_path / "jobs.sqlite3"),
+    }
+    cfg = json.loads(json.dumps(CFG))
+    cfg["job_queue"]["max_parallel_workers"] = 4
+    db = JobStateDB(Path(folders["job_state_db"]))
+    scan_once(incoming, db)
+    counts = run_batch(Path(folders["job_state_db"]), cfg, folders)
+
+    assert counts.get("exception") == 1 and counts.get("done") == len(list(FIXTURES_DIR.glob("*__raw__*.jpg")))
+    with sqlite3.connect(folders["job_state_db"]) as conn:
+        assert {a for (a,) in conn.execute("SELECT attempts FROM jobs")} == {1}
+
+    from app import feedback_log
+    logged = feedback_log.read_recent(Path(folders["logs"]))
+    assert [e["type"] for e in logged] == ["exception"]
+    assert (tmp_path / "exceptions" / "IMG_1234.jpg").exists()
 
 
 def test_pair_library_matches_same_product_and_rejects_others(tmp_path):

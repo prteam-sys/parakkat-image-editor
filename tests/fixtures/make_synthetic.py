@@ -17,7 +17,7 @@ import numpy as np
 
 
 def make_product_image(
-    *, size=(1600, 1200), rotation_deg=6.0, reflection_strength=0.85, seed=0, shape="chain"
+    *, size=(1600, 1200), rotation_deg=6.0, reflection_strength=0.85, seed=0, shape="chain", background=250
 ) -> np.ndarray:
     """`shape` gives each fake SKU a genuinely different silhouette, not just
     a different color/seed -- a matching script that can't tell two
@@ -26,7 +26,7 @@ def make_product_image(
     fixtures need real geometric variety to be a meaningful test at all."""
     rng = np.random.default_rng(seed)
     h, w = size[1], size[0]
-    canvas = np.full((h, w, 3), 250, dtype=np.uint8)  # near-white background
+    canvas = np.full((h, w, 3), background, dtype=np.uint8)  # 250 = near-white; 0 = Parakkat's black
 
     cx, cy = w // 2, h // 2
     overlay = canvas.copy()
@@ -52,6 +52,11 @@ def make_product_image(
         ], dtype=np.int32)
         cv2.fillPoly(overlay, [pts], gold)
         cv2.circle(overlay, (cx, cy - 250), 40, gold, -1)
+    elif shape == "earrings":
+        # Two separate pieces side by side (a pair) -- the crop must keep both.
+        for ex in (cx - 200, cx + 200):
+            cv2.circle(overlay, (ex, cy - 150), 35, gold, -1)
+            cv2.ellipse(overlay, (ex, cy + 40), (90, 150), 0, 0, 360, gold, -1)
     else:
         raise ValueError(f"unknown synthetic shape: {shape}")
     canvas = overlay
@@ -67,7 +72,7 @@ def make_product_image(
 
     # Rotate the whole canvas slightly (simulates Sanal's "set the alignment" step being needed).
     M = cv2.getRotationMatrix2D((w / 2, h / 2), rotation_deg, 1.0)
-    rotated = cv2.warpAffine(canvas, M, (w, h), borderMode=cv2.BORDER_CONSTANT, borderValue=(250, 250, 250))
+    rotated = cv2.warpAffine(canvas, M, (w, h), borderMode=cv2.BORDER_CONSTANT, borderValue=(background,) * 3)
     return rotated
 
 

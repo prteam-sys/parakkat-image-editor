@@ -1,31 +1,45 @@
 """
-Sparkle handles the actual update UI/download natively on macOS (see
-packaging/macos/). This module is a thin, optional manual "Check now"
-button for the Settings tab -- it just reads the appcast and reports the
-latest version, it doesn't install anything itself (Sparkle owns that).
+"Check for update" button. Asks GitHub for the repo's latest Release and
+compares its tag (v0.3.0) with this app's version. If newer, the app shows
+a button that opens the release page, where Sanal downloads the new .zip.
+
+Replaces the earlier Sparkle/appcast plan, which was never wired up (its
+build steps were placeholders and its feed URL pointed at a GitHub account
+that doesn't host this repo). No signing keys, no feed to publish: a
+GitHub Release is the whole update channel.
 """
 
 from __future__ import annotations
 
+import json
+import urllib.error
 import urllib.request
-import xml.etree.ElementTree as ET
 
 
-def check_for_update(appcast_url: str, timeout_sec: int = 6) -> dict:
+def _as_tuple(version: str) -> tuple:
+    return tuple(int(p) for p in version.lstrip("vV").split(".") if p.isdigit())
+
+
+def check_for_update(github_repo: str, current_version: str, timeout_sec: int = 8) -> dict:
+    url = f"https://api.github.com/repos/{github_repo}/releases/latest"
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                               "User-Agent": "parakkat-image-editor"})
     try:
-        with urllib.request.urlopen(appcast_url, timeout=timeout_sec) as resp:
-            xml_bytes = resp.read()
-    except Exception as e:  # noqa: BLE001 -- offline / feed down shouldn't crash the UI
-        return {"ok": False, "error": str(e)}
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            release = json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {"ok": False, "error": "No published release found (or the update repo isn't public yet)."}
+        return {"ok": False, "error": f"GitHub answered {e.code}"}
+    except Exception as e:  # noqa: BLE001 -- offline / GitHub down shouldn't crash the UI
+        return {"ok": False, "error": f"Couldn't reach GitHub ({e.__class__.__name__})"}
 
-    try:
-        ns = {"sparkle": "http://www.andymatuschak.org/xml-namespaces/sparkle"}
-        root = ET.fromstring(xml_bytes)
-        item = root.find(".//item")
-        if item is None:
-            return {"ok": False, "error": "no_items_in_feed"}
-        version = item.findtext("sparkle:version", default="unknown", namespaces=ns)
-        notes = item.findtext("description", default="")
-        return {"ok": True, "latest_version": version, "notes": notes}
-    except ET.ParseError as e:
-        return {"ok": False, "error": f"bad_feed_xml: {e}"}
+    latest = release.get("tag_name", "")
+    return {
+        "ok": True,
+        "current_version": current_version,
+        "latest_version": latest.lstrip("vV"),
+        "update_available": _as_tuple(latest) > _as_tuple(current_version),
+        "url": release.get("html_url"),
+        "notes": release.get("body", ""),
+    }

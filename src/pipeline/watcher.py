@@ -17,14 +17,14 @@ IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 
 
 def scan_once(incoming_dir: Path, db: JobStateDB) -> int:
-    found = 0
+    """Returns how many NEW files were queued (already-known files don't count)."""
     if not incoming_dir.exists():
         return 0
-    for p in sorted(incoming_dir.iterdir()):
-        if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS:
-            db.enqueue_if_new(str(p))
-            found += 1
-    return found
+    return sum(
+        db.enqueue_if_new(str(p))
+        for p in sorted(incoming_dir.iterdir())
+        if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS and not p.name.startswith(".")
+    )
 
 
 def watch_forever(incoming_dir: Path, db_path: Path, poll_interval_sec: int = 5):

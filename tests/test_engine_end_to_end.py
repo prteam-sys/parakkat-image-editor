@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from image_engine import align, retouch, export, fidelity, naming  # noqa: E402
-from tests.fixtures.make_synthetic import write_fixture_set  # noqa: E402
+from tests.fixtures.make_synthetic import make_product_image, write_fixture_set  # noqa: E402
 
 CFG = json.loads((ROOT / "config" / "settings.default.json").read_text())
 FIXTURES_DIR = ROOT / "tests" / "fixtures" / "generated"
@@ -43,6 +43,15 @@ def test_naming_build_and_parse_roundtrip():
     assert parsed is not None
     assert parsed.sku == "PCH59"
     assert parsed.stage == "shopify"
+
+
+def test_naming_accepts_real_shopify_skus():
+    """Real Parakkat SKUs have hyphens and dots; all were rejected before."""
+    for sku in ["PGB27-22-091", "PGGBR4-20.5-094", "PSR307W-8-021"]:
+        parsed = naming.parse_filename(f"{sku}__raw__01.jpg", CFG)
+        assert parsed is not None and parsed.sku == sku
+        assert naming.build_filename(sku, "shopify", 1, "jpg") == f"{sku}__shopify__01.jpg"
+    assert naming.parse_filename("PGB27_22__raw__01.jpg", CFG) is None  # underscores stay reserved
 
 
 def test_naming_rejects_bad_sku():
@@ -112,3 +121,40 @@ def test_fidelity_check_rejects_mismatched_product():
     retouch_result = retouch.smooth_reflections(align_result.image, CFG)
     fid = fidelity.check_against_master(retouch_result.image, wrong_master, CFG)
     assert not fid.passed, "mismatched product must not silently pass fidelity check"
+
+
+def test_black_background_two_piece_product():
+    """Parakkat's house style: gold on black. Regression test for the
+    2026-12-07 real-photo findings: the crop must keep BOTH earrings, the
+    canvas and export padding must stay black, and the retouch must not
+    lift the black backdrop to grey."""
+    raw = make_product_image(rotation_deg=5, shape="earrings", background=0, seed=3)
+    a = align.align_and_crop(raw, CFG)
+    assert a.pieces == 2, "both earrings must be kept"
+    assert a.confidence >= CFG["alignment"]["min_confidence_to_auto_apply"]
+    assert a.image[:20, :20].max() < 8, "canvas must be the photo's black, not white"
+
+    r = retouch.smooth_reflections(a.image, CFG)
+    bg = align.subject_mask(a.image, CFG) == 0
+    assert (r.image[bg] == a.image[bg]).all(), "retouch must not touch the backdrop"
+    assert r.confidence >= CFG["retouch"]["min_confidence_to_auto_apply"]
+
+    from image_engine.export import _fit_to_size, BACKGROUNDS  # noqa: F401
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        for p in export.export_all(r.image, "PGST284-07", "01", Path(d), CFG):
+            img = cv2.imread(str(p))
+            assert img[:5, :5].max() < 8, f"{p.name}: padding must match the black backdrop"
+
+
+def test_fidelity_flags_a_missing_piece():
+    """One earring of a pair missing must fail against the two-piece master,
+    while the complete pair passes."""
+    master = make_product_image(rotation_deg=0, shape="earrings", background=0, seed=3, reflection_strength=0)
+    full = align.align_and_crop(make_product_image(rotation_deg=4, shape="earrings", background=0, seed=3), CFG).image
+    half = master.copy()
+    half[:, : master.shape[1] // 2] = 0  # drop the left earring
+    half = align.align_and_crop(half, CFG).image
+    assert fidelity.check_against_master(full, master, CFG).coverage >= CFG["fidelity_check"]["min_coverage_of_master"]
+    res = fidelity.check_against_master(half, master, CFG)
+    assert not res.passed and "partly_missing" in res.notes

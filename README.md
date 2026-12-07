@@ -3,8 +3,12 @@
 Automates the Photoshop-stage work Sanal currently does by hand on Parakkat
 Jewels product photos: alignment, deep-black reflection smoothing,
 platform-size export (Shopify/Meta/Instagram), and a catalogue fidelity
-check — running as a double-click `.app` on Sanal's Mac, with OTA updates
-and a feedback loop back to Vivek.
+check — running as a double-click `.app` on Sanal's Mac, with an in-app
+update check and a feedback loop back to Vivek.
+
+Works on any plain backdrop: the backdrop colour is measured from each
+photo's border, so Parakkat's gold-on-black house style stays black end to
+end. Multi-piece products (earring pairs, necklace sets) are kept whole.
 
 ## Why it's built this way (read this before changing the architecture)
 
@@ -21,8 +25,9 @@ and a feedback loop back to Vivek.
 - **Config-driven.** If a number might need tuning later, it lives in
   `config/settings.default.json`, never hardcoded in `src/`.
 - **Unsigned/unnotarized**, by deliberate choice (Apple's $99/year developer
-  program conflicts with the zero-spend rule). Sanal approves each new
-  version once via Gatekeeper (right-click → Open) the first time it runs.
+  program conflicts with the zero-spend rule). The build is ad-hoc signed
+  (free), and Sanal approves each new version once (see "Installing on
+  Sanal's Mac").
 
 ## Layout
 
@@ -33,73 +38,117 @@ src/pipeline/                  job-state DB, folder watcher, worker queue
 src/matching/                  one-time raw<->final library pairing (ORB)
 src/calibration/                parameter fitting + Claude review prompt
 src/app/                       pywebview UI (Dashboard/Exceptions/Feedback/
-                                Naming & Folders/Settings tabs) + feedback log
+                                Naming & Folders/Settings tabs) + feedback log;
+                                app version lives in src/app/__init__.py
 src/cli.py                     headless entry point (same engine, no GUI)
-packaging/macos/               py2app config, Sparkle appcast template/setup
-packaging/github_actions/      build-and-release workflow (copy into
-                                .github/workflows/ once the repo exists)
+packaging/macos/setup.py       py2app config
+.github/workflows/             macOS build (+ self-test), and releases on tags
 tests/                         pytest suite + synthetic fixture generator
 ```
 
 ## Running the tests
 
 ```
-pip install -r requirements.txt
-python3 -m pytest tests/ -v
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m pytest tests/ -v
 ```
 
-All 11 tests run against synthetic fixtures generated on the fly (see
-`tests/fixtures/make_synthetic.py`) — there's no dependency on Sanal's real
-photo library to verify the plumbing works. Real calibration is a separate
-step (below).
+(Windows: `python -m venv .venv`, then `.venv\Scripts\python`.) Use a venv:
+a global install fought another tool's locked OpenCV on Vivek's PC.
+
+All tests run against synthetic fixtures generated on the fly (see
+`tests/fixtures/make_synthetic.py`), including black-backdrop and
+earring-pair cases — no dependency on Sanal's real photo library. Real
+calibration is a separate step (below).
 
 ## Running it headlessly (no GUI, e.g. for testing on this machine or any Linux box)
 
 ```
-export PYTHONPATH=src
 python3 src/cli.py --config config/settings.default.json --scan --run
 ```
 
-## Running the actual app (on a Mac, once packaged)
+## Running the app from source (any OS)
 
-See `packaging/macos/setup.py` and `SPARKLE_SETUP.md`. In short: the GitHub
-Actions workflow in `packaging/github_actions/` builds the `.app` on a free
-macOS runner whenever a `vX.Y.Z` tag is pushed, and publishes it as a
-GitHub Release plus an updated Sparkle appcast feed.
+```
+python3 src/app/main.py              # opens the window
+python3 src/app/main.py --selftest   # one synthetic photo through the pipeline, no window
+```
+
+## Building and releasing the Mac app
+
+`.github/workflows/build-macos.yml` runs on GitHub's macOS runner:
+
+- **Any push that touches code**: tests, py2app build, ad-hoc signing, then
+  the built `.app` runs `--selftest`. The zip is kept as a workflow artifact
+  (Actions tab → the run → Artifacts). Nothing is published.
+- **A release**: bump `__version__` in `src/app/__init__.py`, add a
+  CHANGELOG entry, then `git tag v0.3.0 && git push origin v0.3.0`. Same
+  build, plus a GitHub Release with the zip attached (the tag must match
+  `__version__` or the build stops).
+
+The runner is Apple Silicon, so the build is for Apple Silicon Macs. An
+Intel Mac would need a separate Intel-runner build.
+
+**Updates:** the Settings tab's "Check for update" reads the repo's latest
+GitHub Release and offers a download button. Sanal's app can only see
+releases if they're readable without logging in: make this repo public, or
+publish releases to a separate public repo and point
+`update_feed.github_repo` at it. Until then the check says no release was
+found.
+
+## Installing on Sanal's Mac
+
+1. Download the zip from the GitHub Release, double-click it, and drag
+   **Parakkat Image Editor** into Applications.
+2. Double-click it. macOS says it can't verify the developer: click **Done**
+   (or Cancel).
+3. Open **System Settings → Privacy & Security**, scroll down, click
+   **Open Anyway** next to Parakkat Image Editor, and confirm.
+
+Needed once per new version (the app is unsigned by choice). On macOS 14
+and older, right-click the app → **Open** also works.
+
+The app keeps everything in `~/ParakkatImageEditor/` (incoming,
+catalogue_masters, output, exceptions, logs). Settings tuned on that Mac go
+in `~/ParakkatImageEditor/settings.local.json`, which holds only the values
+that differ from the shipped defaults, so new versions still deliver new
+defaults.
 
 ## Calibration (do this before trusting it on real volume)
 
-1. Get Sanal's existing raw+finished library into `library/raw/` and
-   `library/final/` (paths from `config/folders`).
-2. Run `src/matching/pair_library.py` to auto-pair them by product geometry
-   (not filename — the existing library isn't consistently named). Confirm
-   the `ambiguous` pairs in-app (a quick yes/no per pair).
-3. Run the Claude review prompt in `src/calibration/claude_review_prompt.md`
-   from Sanal's own Claude.ai session for the qualitative pass.
-4. Run `src/calibration/calibrate.py` for the quantitative parameter fit —
-   it writes a new `config/settings.local.json` with real values, scored
-   against Sanal's actual finished images using the same similarity
-   metrics as the live fidelity check.
-5. Re-run the test suite's similarity assertions against a held-out slice
-   of the library (not shown to calibration) before shipping the new config
-   as an OTA update.
+1. Put the Neuroviz raws in one folder and Sanal's finished edits in
+   another (any file names; they're paired by product geometry).
+2. Run the qualitative pass: `src/calibration/claude_review_prompt.md`.
+3. Run the quantitative pass:
+   ```
+   python3 src/cli.py --config config/settings.default.json --calibrate RAW_DIR FINAL_DIR OUT_DIR
+   ```
+   It pairs the photos (`pairs.json`; ambiguous pairs are listed for a
+   yes/no and left out), measures how much of the frame Sanal's finished
+   products fill, aligns both sides of each pair, and grid-searches the
+   retouch settings against his finals. Output: `calibration_report.json`
+   and `proposed_settings.local.json` (only the changed values).
+4. Review the proposal, check it on a held-out slice of photos, then ship
+   it in the defaults with a new version.
 
 Recalibrate periodically as the library grows (`config.calibration`).
 
 ## Naming convention (also shown in-app under "Naming & Folders")
 
-`{SKU}__{stage}__{seq}.{ext}` — e.g. `PCH59__raw__01.jpg` →
-`PCH59__shopify__01.jpg`. See `src/image_engine/naming.py`'s
-`GUIDE_MARKDOWN` for the full in-app text.
+`{SKU}__{stage}__{seq}.{ext}`, where SKU is the real Shopify SKU (hyphens
+and dots allowed) — e.g. `PGB27-22-091__raw__01.jpg` →
+`PGB27-22-091__shopify__01.jpg`. Catalogue photos are named with the SKU
+alone (`PGB27-22-091.jpg`, or the design code `PGB27.jpg`). See
+`src/image_engine/naming.py`'s `GUIDE_HTML` for the full in-app text.
 
 ## Modifying this safely
 
-- Tuning a threshold or size? Edit `config/settings.default.json` (or the
-  machine-local `settings.local.json` the app actually reads) — never a
-  number buried in `src/`.
+- Tuning a threshold or size? Edit `config/settings.default.json` (or put
+  just that value in the machine-local `settings.local.json`, which is
+  layered on top) — never a number buried in `src/`.
 - Changing engine behavior? Each module in `src/image_engine/` has a single
   responsibility and a docstring explaining its design rationale — read it
   before changing the logic, not just the numbers.
-- Every change to production behavior ships as a new OTA version
-  (`CHANGELOG.md` + a git tag) — Sanal's Claude can propose a diff to
-  `settings.local.json` from feedback, but only Vivek tags a release.
+- Every change to production behavior ships as a new version
+  (`CHANGELOG.md` + `__version__` + a git tag) — Sanal's Claude can propose a
+  diff to `settings.local.json` from feedback, but only Vivek tags a release.
