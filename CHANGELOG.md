@@ -33,6 +33,8 @@ box in the backdrop, so it can't vouch for the match.
 - **Calibration** (`--calibrate`) rewritten: it lays each raw exactly over
   its final and reads the framing, curve, saturation and reflection off the
   pixels; re-running it on this set reproduces the shipped values.
+- **Shopify export is 1024x1024 .webp**, what Sanal delivers (was 2048 jpg,
+  which only enlarged the 1024 Neuroviz raws). Meta and Instagram stay 1080 jpg.
 - **Team file names**: `RAW PGB21-26-091_1.webp` raws and `SKU_n.webp`
   catalogue photos (per shot) work as-is; `.webp` is read and written.
 

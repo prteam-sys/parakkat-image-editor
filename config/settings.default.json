@@ -76,10 +76,10 @@
   "export_sizes": {
     "shopify": {
       "size": [
-        2048,
-        2048
+        1024,
+        1024
       ],
-      "format": "jpg",
+      "format": "webp",
       "quality": 92,
       "background": "auto"
     },

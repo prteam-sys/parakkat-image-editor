@@ -173,7 +173,7 @@ def selftest() -> int:
     db_path = Path(folders["job_state_db"])
     scan_once(Path(folders["incoming_raw"]), JobStateDB(db_path))
     counts = run_batch(db_path, cfg, folders)
-    exports = sorted(p.name for p in Path(folders["output_root"]).rglob("*.jpg"))
+    exports = sorted(p.name for p in Path(folders["output_root"]).rglob("*.*"))
     ok = counts == {"done": 1} and len(exports) == len(cfg["export_sizes"]) and UI_INDEX.exists()
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
           f"ui={UI_INDEX.exists()} config={CONFIG_DEFAULT}")

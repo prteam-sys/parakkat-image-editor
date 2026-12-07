@@ -140,8 +140,11 @@ Recalibrate periodically as the library grows (`config.calibration`).
 
 `{SKU}__{stage}__{seq}.{ext}`, where SKU is the real Shopify SKU (hyphens
 and dots allowed) — e.g. `PGB27-22-091__raw__01.jpg` →
-`PGB27-22-091__shopify__01.jpg`. Catalogue photos are named with the SKU
-alone (`PGB27-22-091.jpg`, or the design code `PGB27.jpg`). See
+`PGB27-22-091__shopify__01.webp`. The team's usual raw names
+(`RAW PGB27-22-091_1.webp`) also work. Catalogue photos are Sanal's finished
+photo of the same shot, named as he already names them
+(`PGB27-22-091_1.webp`, `_2`…); one named with the SKU alone
+(`PGB27-22-091.jpg`, or the design code `PGB27.jpg`) counts as shot 1. See
 `src/image_engine/naming.py`'s `GUIDE_HTML` for the full in-app text.
 
 ## Modifying this safely

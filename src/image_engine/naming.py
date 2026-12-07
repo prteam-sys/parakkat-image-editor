@@ -2,7 +2,7 @@
 Naming convention: single source of truth.
 
 Pattern (from config): {sku}__{stage}__{seq}.{ext}
-Example:  PGB27-22-091__raw__01.jpg  ->  PGB27-22-091__shopify__01.jpg
+Example:  PGB27-22-091__raw__01.jpg  ->  PGB27-22-091__shopify__01.webp
 
 SKU = the product's real Shopify SKU. Those contain hyphens and dots
 (PGB27-22-091, PGGBR4-20.5-094); an earlier letters-and-digits-only rule
@@ -112,7 +112,7 @@ Shopify</b> (hyphens and dots included). Nothing else works without this.</p>
 <p><b>Example:</b> a bangle with SKU <code>PGB27-22-091</code></p>
 <ul>
   <li><code>PGB27-22-091__raw__01.jpg</code>: what you drop in (Neuroviz output, before editing)</li>
-  <li><code>PGB27-22-091__shopify__01.jpg</code>: finished, Shopify size</li>
+  <li><code>PGB27-22-091__shopify__01.webp</code>: finished, Shopify size (1024 × 1024 .webp)</li>
   <li><code>PGB27-22-091__meta__01.jpg</code>: finished, Meta ad size</li>
   <li><code>PGB27-22-091__instagram__01.jpg</code>: finished, Instagram size</li>
 </ul>

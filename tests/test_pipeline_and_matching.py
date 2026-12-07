@@ -84,9 +84,9 @@ def test_batch_run_routes_bad_filename_to_exception(tmp_path):
     assert counts.get("done", 0) == 1, "the properly-named raw file must process successfully"
 
     out_root = Path(folders["output_root"])
-    shopify_files = list((out_root / "shopify").glob("*.jpg"))
+    shopify_files = list((out_root / "shopify").glob("*"))
     assert len(shopify_files) == 1
-    assert shopify_files[0].name == "PCH59__shopify__01.jpg"
+    assert shopify_files[0].name == "PCH59__shopify__01." + CFG["export_sizes"]["shopify"]["format"]
 
 
 def test_batch_is_resumable_after_simulated_crash(tmp_path):
