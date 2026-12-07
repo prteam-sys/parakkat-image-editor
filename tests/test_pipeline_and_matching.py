@@ -19,7 +19,7 @@ import pytest
 
 from pipeline.state import JobStateDB
 from pipeline.watcher import scan_once
-from pipeline.queue import run_batch
+from pipeline.queue import run_batch, find_master
 from matching.pair_library import build_pairs
 from tests.fixtures.make_synthetic import write_fixture_set
 
@@ -176,3 +176,14 @@ def test_pair_library_matches_same_product_and_rejects_others(tmp_path):
     total_matched = len(result["confirmed"]) + len(result["ambiguous"])
     assert total_matched > 0, "should match at least some pairs on simple synthetic shapes"
     assert matched_correctly == total_matched, "no raw should be paired with a DIFFERENT product's final"
+
+
+def test_find_master_matches_the_same_shot(tmp_path):
+    """Sanal's finished files are SKU_n.webp; shot 2 must be checked against
+    shot 2, and a SKU-only catalogue photo counts as shot 1 only."""
+    for name in ("PGB21-26-091_1.webp", "PGB21-26-091_2.webp", "PIDRGG89.jpg"):
+        (tmp_path / name).write_bytes(b"x")
+    assert find_master(tmp_path, "PGB21-26-091", "02").name == "PGB21-26-091_2.webp"
+    assert find_master(tmp_path, "PGB21-26-091", "03") is None
+    assert find_master(tmp_path, "PIDRGG89-003", "01").name == "PIDRGG89.jpg"
+    assert find_master(tmp_path, "PIDRGG89-003", "02") is None

@@ -1,17 +1,23 @@
 """
-Deep-black reflection smoothing.
+Sanal's retouch, as measured on his first 13 raw/final pairs (2026-12-07):
 
-This is the automated stand-in for what Sanal does by hand: camera-light
-reflections on polished gold create near-black specular patches that read
-as harsh/unprofessional. The fix is a classic shadow-recovery curve applied
-ONLY within the product's own silhouette (never the background, never
-protecting highlights past a ceiling so the metal doesn't go flat/grey).
+1. Floor reflection: the one edit you see at a glance. Neuroviz shoots on a
+   glossy floor; Sanal keeps the reflection but darkens it hard, about x0.5
+   right under the product, x0.2 a tenth of the product's height lower, and
+   gone by ~0.4 of its height. Done here as a blend toward the backdrop,
+   below the floor row alignment found.
+2. A gentle tone curve on the product (highlights ~5 levels down, mids a
+   few up, deepest blacks lifted slightly) and about 14% less colour
+   saturation. Measured leave-one-product-out: the colour change cut the
+   error against his finals by ~20%; the curve is small but consistent.
 
-This module's parameters (black_point_target, lift_strength, ...) are
-exactly what the calibration pipeline (src/calibration/calibrate.py) tunes
-against Sanal's real before/after library. Nothing here is a magic number
-picked by guessing -- the defaults in config/settings.default.json are
-placeholders until that calibration runs.
+The old "lift the deep-black patches" step is gone: on the real pairs it
+changed nothing measurable at any setting.
+
+Every number lives in config.retouch and calibration re-fits it from
+pairs (src/calibration/calibrate.py). Pixels outside the product and its
+reflection stay bit-identical to the input: the LAB round trip is not
+lossless, so only touched pixels are written back.
 """
 
 from __future__ import annotations
@@ -21,15 +27,15 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .align import subject_mask
+from .align import background_color, subject_mask
 
 
 @dataclass
 class RetouchResult:
     image: np.ndarray
     confidence: float
-    shadow_pixels_lifted_pct: float
     notes: str = ""
+    reflection_faded: bool = False
 
 
 def _feather_inside(mask: np.ndarray, feather_px: int) -> np.ndarray:
@@ -43,78 +49,40 @@ def _feather_inside(mask: np.ndarray, feather_px: int) -> np.ndarray:
     return np.minimum(blurred, hard)
 
 
-def smooth_reflections(bgr: np.ndarray, cfg: dict) -> RetouchResult:
-    rcfg = cfg["retouch"]
-    shadow_cfg = rcfg["shadow_recovery"]
-    white_ceiling = rcfg["highlight_protect"]["white_point_ceiling"]
+def reflection_fade(t: np.ndarray, fcfg: dict) -> np.ndarray:
+    """Brightness kept at distance t below the floor (in product heights)."""
+    keep = fcfg["settles_at"] + (fcfg["at_floor"] - fcfg["settles_at"]) * np.exp(-t / fcfg["decay_body_heights"])
+    gone = fcfg["gone_by_body_heights"]
+    tail = np.clip((gone - t) / (0.4 * gone), 0, 1)  # last 40% of the reach fades to nothing
+    return keep * tail
 
-    # Same backdrop-relative mask alignment uses. The old "anything darker
-    # than white" mask counted a whole black backdrop as product and lifted
-    # it to grey (84% of the frame on a real store photo).
-    # ponytail: on a black backdrop, gaps in filigree are backdrop seen
-    # through the piece; the mask's gap-closing can let them be lifted
-    # slightly. Check on Sanal's real raws during calibration.
+
+def smooth_reflections(bgr: np.ndarray, cfg: dict, floor_y: int | None = None,
+                       body_height: int = 0) -> RetouchResult:
+    rcfg = cfg["retouch"]
     mask = subject_mask(bgr, cfg)
     if cv2.countNonZero(mask) < 100:
-        return RetouchResult(image=bgr, confidence=0.0, shadow_pixels_lifted_pct=0.0,
-                              notes="no_subject_mask")
+        return RetouchResult(image=bgr, confidence=0.0, notes="no_subject_mask")
 
-    alpha = _feather_inside(mask, shadow_cfg["mask_feather_px"]) if shadow_cfg["apply_only_within_subject_mask"] else np.ones(mask.shape, dtype=np.float32)
-
+    # 1. Tone curve + saturation, inside the product only.
+    alpha = _feather_inside(mask, rcfg["mask_feather_px"])
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-    L = lab[:, :, 0]  # 0-255 range in OpenCV's 8-bit LAB
+    curve = rcfg["tone_curve"]
+    lab[..., 0] = np.interp(lab[..., 0], curve["input"], curve["output"])
+    lab[..., 1:] = 128 + (lab[..., 1:] - 128) * rcfg["chroma_scale"]
+    toned = cv2.cvtColor(np.clip(np.round(lab), 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
+    touched = alpha > 0
+    a = alpha[..., None]
+    out = np.where(touched[..., None], toned * a + bgr * (1 - a), bgr.astype(np.float32))
 
-    black_target = shadow_cfg["black_point_target"]
-    strength = shadow_cfg["lift_strength"]
+    # 2. Darken the floor reflection toward the backdrop.
+    faded = floor_y is not None and body_height > 0 and floor_y < bgr.shape[0]
+    if faded:
+        bg = background_color(bgr, cfg["alignment"]["background_sample_border_px"]).astype(np.float32)
+        t = (np.arange(floor_y, bgr.shape[0]) - floor_y) / body_height
+        keep = reflection_fade(t, rcfg["reflection_fade"])[:, None, None]
+        out[floor_y:] = bg + (out[floor_y:] - bg) * keep
+        touched[floor_y:] = True
 
-    # Identify genuinely deep-black reflection pixels within the subject
-    # (not just anything a bit dark -- gold's natural shading should survive).
-    subject_L = L[mask > 0]
-    if subject_L.size == 0:
-        return RetouchResult(image=bgr, confidence=0.0, shadow_pixels_lifted_pct=0.0,
-                              notes="empty_subject")
-
-    dark_floor = np.percentile(subject_L, 2)  # near-black end of this product's own range
-    shadow_region = np.clip((black_target - L) / max(1.0, black_target - dark_floor), 0, 1)
-    shadow_region *= alpha  # only inside the (feathered) subject
-
-    # Lift: push L up toward black_target proportional to how far below it
-    # a pixel sits, scaled by strength. Pixels already above black_target
-    # are untouched (shadow_region == 0 there).
-    lift_amount = shadow_region * strength * (black_target - L)
-    lift_amount = np.clip(lift_amount, 0, None)
-
-    # IMPORTANT: white_point_ceiling must only cap pixels this step actually
-    # lifted (so a shadow can't get pushed past a blown-out highlight) -- it
-    # must NEVER reclip untouched pixels. A global np.clip(..., 0, ceiling)
-    # here would crush every pixel already brighter than the ceiling down to
-    # it, including the pure-white background and any of the product's own
-    # genuine highlights that were never part of the shadow, which is wrong.
-    lifted = lift_amount > 0
-    L_new = np.where(lifted, np.clip(L + lift_amount, 0, white_ceiling), L)
-    lab[:, :, 0] = L_new
-    converted = cv2.cvtColor(np.clip(np.round(lab), 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
-    # BGR->LAB->BGR isn't lossless, so only write back pixels this step lifted;
-    # every other pixel stays bit-identical to the input.
-    result = np.where(lifted[..., None], converted, bgr)
-
-    # Share of the PRODUCT that was lifted (not of the whole frame).
-    lifted_pct = float(np.mean(shadow_region[mask > 0] > 0.05)) * 100.0
-
-    # Confidence: if almost nothing in the subject was actually below the
-    # black target, there was nothing meaningful to fix -- that's fine, not
-    # a failure. Low confidence instead flags the opposite case: a very
-    # large fraction of the subject needed lifting, which usually means
-    # the mask leaked into shadow/background rather than real reflections.
-    confidence = 1.0
-    if lifted_pct > 60:
-        confidence -= 0.5
-    if lifted_pct > 85:
-        confidence -= 0.3
-    confidence = max(0.0, min(1.0, confidence))
-
-    return RetouchResult(
-        image=result,
-        confidence=round(confidence, 3),
-        shadow_pixels_lifted_pct=round(lifted_pct, 2),
-    )
+    result = np.where(touched[..., None], np.clip(np.round(out), 0, 255).astype(np.uint8), bgr)
+    return RetouchResult(image=result, confidence=1.0, reflection_faded=faded)

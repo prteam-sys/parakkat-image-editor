@@ -24,7 +24,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
+from image_engine.naming import IMAGE_EXTENSIONS
+
 
 
 @dataclass

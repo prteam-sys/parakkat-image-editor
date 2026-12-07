@@ -28,6 +28,10 @@ from pathlib import Path
 from typing import Optional
 
 
+# Every image type the tool reads (incoming raws, catalogue photos, library).
+# Neuroviz delivers .webp; a list without it silently skipped every raw.
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
+
 SKU_REGEX = r"[A-Za-z0-9][A-Za-z0-9.\-]{1,39}"
 
 
@@ -67,14 +71,25 @@ def build_filename(sku: str, stage: str, seq: str | int, ext: str) -> str:
     return f"{sku}__{stage}__{seq_str}.{ext}"
 
 
+# The team's existing raw naming, "RAW PGB21-26-091_1.webp" / "Raw ..._2",
+# accepted as-is so nobody has to rename Neuroviz output by hand.
+_TEAM_RAW = re.compile(
+    rf"^raw[ _-]+(?P<sku>{SKU_REGEX})_(?P<seq>[0-9]{{1,4}})\.(?P<ext>[A-Za-z0-9]+)$", re.IGNORECASE
+)
+
+
 def parse_filename(name: str, cfg: dict) -> Optional[ParsedName]:
     """Returns None (never raises) for a file that doesn't match -- callers
     treat non-matching files as 'needs manual naming fix', they don't crash
     the batch over one bad filename."""
-    m = _pattern_regex(cfg).match(Path(name).name)
-    if not m:
-        return None
-    return ParsedName(**m.groupdict())
+    name = Path(name).name
+    m = _pattern_regex(cfg).match(name)
+    if m:
+        return ParsedName(**m.groupdict())
+    m = _TEAM_RAW.match(name)
+    if m:
+        return ParsedName(sku=m["sku"].upper(), stage="raw", seq=m["seq"].zfill(2), ext=m["ext"])
+    return None
 
 
 def is_valid(name: str, cfg: dict) -> bool:
@@ -102,13 +117,15 @@ Shopify</b> (hyphens and dots included). Nothing else works without this.</p>
   <li><code>PGB27-22-091__instagram__01.jpg</code>: finished, Instagram size</li>
 </ul>
 <p>If a product has more than one shot, number them <code>01</code>, <code>02</code>, <code>03</code>…</p>
+<p>The team's usual raw names work too, no renaming needed:
+<code>RAW PGB27-22-091_1.webp</code>, <code>RAW PGB27-22-091_2.webp</code>…</p>
 
 <h3>Folders</h3>
 <p>All inside the <b>ParakkatImageEditor</b> folder in your home folder.</p>
 <table>
   <tr><th>Folder</th><th>What goes in it</th></tr>
   <tr><td><code>incoming</code></td><td>Drop raw Neuroviz output here, named as above, then press <i>Scan incoming folder</i> and <i>Run batch</i>.</td></tr>
-  <tr><td><code>catalogue_masters</code></td><td>One finished reference photo per product, named with just the SKU, e.g. <code>PGB27-22-091.jpg</code>. Used to catch mistakes. Without one, a photo is still processed but cannot be double-checked.</td></tr>
+  <tr><td><code>catalogue_masters</code></td><td>Your finished photo of the same shot, named the way you already name them: <code>PGB27-22-091_1.webp</code> for shot 1, <code>_2</code> for shot 2… (a photo named with just the SKU counts as shot 1). Used to catch mistakes. Without one, a photo is still processed but cannot be double-checked.</td></tr>
   <tr><td><code>output</code></td><td>Finished, ready-to-use images land here automatically, sorted into <code>shopify</code>, <code>meta</code> and <code>instagram</code>.</td></tr>
   <tr><td><code>exceptions</code></td><td>A copy of every photo the tool wasn't sure about. The <i>Exceptions</i> tab says why. These need your eyes and are not exported.</td></tr>
 </table>

@@ -34,6 +34,8 @@ class AlignResult:
     fill_ratio: float
     notes: str = ""
     pieces: int = 0
+    floor_y: int | None = None  # canvas row where the product meets a glossy floor
+    body_height: int = 0  # canvas px from the product's top to the floor (or its bottom)
 
 
 def background_color(bgr: np.ndarray, border_px: int) -> np.ndarray:
@@ -84,12 +86,84 @@ def product_pieces(mask: np.ndarray, cfg: dict) -> list:
     return [c for c in contours if cv2.contourArea(c) >= floor]
 
 
+def find_floor_line(bgr: np.ndarray, mask: np.ndarray, min_score: float = 0.05) -> int | None:
+    """Row where the product stands on Neuroviz's glossy floor, or None.
+
+    Below the contact line the frame holds a dimmer, upside-down copy of the
+    product's base. Score each row by how well the band just below mirrors
+    the band just above (horizontal-edge pattern, so brightness differences
+    don't matter) times how much darker the band below is (a reflection
+    never outshines the metal). Only the lower 40% of the subject is
+    searched (the reflection is at most ~0.4 of the body's height, and a
+    bangle seen front-on is mirror-symmetric about its own middle). The best
+    row is then snapped to the sharpest brightness drop nearby, the real
+    contact line.
+
+    Checked on Sanal's first 13 raw/final pairs: all 13 within 8 px of the
+    floor his edit implies (2026-12-07). On 16 finished store photos it put
+    the line at each product's base, never through a piece. Too high is the
+    harmful direction (it would darken the product itself)."""
+    ys, xs = np.nonzero(mask)
+    if len(ys) == 0:
+        return None
+    top, bot = ys.min(), ys.max() + 1
+    g = cv2.cvtColor(bgr[top:bot, xs.min():xs.max() + 1], cv2.COLOR_BGR2GRAY).astype(np.float32)
+    k = min(1.0, 300 / g.shape[0])  # coarse is plenty for a row index
+    g = cv2.resize(g, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    m = cv2.resize(mask[top:bot, xs.min():xs.max() + 1], (g.shape[1], g.shape[0]), interpolation=cv2.INTER_NEAREST) > 0
+    gx = np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3))
+    h = g.shape[0]
+    best, best_y = min_score, None
+    for y in range(int(0.6 * h), h - max(6, int(0.06 * h))):
+        d = min(y, h - y, int(0.12 * h))
+        # Per product pixel, not per band: the lower half of a round piece is
+        # narrower (less gold in the band) but not dimmer, a reflection is.
+        lo_m, up_m = m[y:y + d], m[y - d:y]
+        if not lo_m.any() or not up_m.any():
+            continue
+        darker = 1 - min(1.0, g[y:y + d][lo_m].mean() / max(1e-3, g[y - d:y][up_m].mean()))
+        a, b = gx[y - d:y][::-1], gx[y:y + d]
+        a, b = a - a.mean(), b - b.mean()
+        score = (a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-6) * darker
+        if score > best:
+            best, best_y = score, y
+    if best_y is None:
+        return None
+    p95 = np.convolve(np.percentile(g, 95, axis=1), np.ones(3) / 3, "same")
+    w = max(2, int(0.06 * h))
+    lo, hi = max(1, best_y - w), min(h - 1, best_y + w)
+    snapped = lo + int(np.argmax(p95[lo - 1:hi - 1] - p95[lo:hi]))
+    return int(top + snapped / k)
+
+
+def floor_below_all_pieces(bgr: np.ndarray, pieces: list) -> int | None:
+    """One floor row that is never above any piece. A pair placed at
+    different depths stands on different contact lines (the nearer piece
+    sits lower in the frame), so take the lowest; a piece with no
+    reflection counts with its own bottom edge. None if nothing reflects."""
+    floors, found = [], False
+    for c in pieces:
+        pm = np.zeros(bgr.shape[:2], np.uint8)
+        cv2.drawContours(pm, [c], -1, 255, thickness=cv2.FILLED)
+        f = find_floor_line(bgr, pm)
+        found |= f is not None
+        floors.append(f if f is not None else int(c[:, 0, 1].max()) + 1)
+    return max(floors) if found else None
+
+
 def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
     acfg = cfg["alignment"]
     canvas_w, canvas_h = acfg["canvas_size_px"]
     target_fill = acfg["target_fill_ratio"]
     max_rot = acfg["max_rotation_correction_deg"]
     bg = background_color(bgr, acfg["background_sample_border_px"])
+    if 0 < bg.max() <= acfg["black_backdrop_below"]:
+        # A near-black backdrop is meant to be black (house style): set it as
+        # the black point, like Levels in Photoshop. Two of the first 15
+        # Neuroviz raws came in at 2 and 9; Sanal blacked out the border by
+        # hand and left a visible grey box mid-frame.
+        bgr = np.clip((bgr.astype(np.float32) - bg) * (255.0 / (255.0 - bg)), 0, 255).astype(np.uint8)
+        bg = np.zeros(3)
     bg_fill = tuple(int(c) for c in bg)
 
     pieces = product_pieces(subject_mask(bgr, cfg), cfg)
@@ -130,6 +204,14 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
                                notes="lost_subject_after_rotation")
 
     x, y, w, h = cv2.boundingRect(np.vstack(pieces))
+    piece_mask = np.zeros(working.shape[:2], np.uint8)
+    cv2.drawContours(piece_mask, pieces, -1, 255, thickness=cv2.FILLED)
+
+    # On a glossy floor, frame the BODY and let the reflection hang below it:
+    # Sanal centres the product itself (median centre 0.50, 0.49 over his
+    # first 13 finals), not product-plus-reflection.
+    floor = floor_below_all_pieces(working, pieces)
+    body_h = (floor - y) if floor is not None else h
 
     # Scale directly off the TIGHT bounding box's limiting dimension so the
     # longer side of the subject lands at exactly target_fill of the
@@ -142,11 +224,10 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
     # and tanked confidence on perfectly good crops. Scaling straight off
     # max(w, h) makes fill_ratio -- and therefore confidence -- correct for
     # square and elongated products alike.)
-    limiting_dim = max(w, h)
+    limiting_dim = max(w, body_h)
     canvas_limiting_dim = min(canvas_w, canvas_h)
     scale = (target_fill * canvas_limiting_dim) / limiting_dim
     new_w, new_h = max(1, round(w * scale)), max(1, round(h * scale))
-    new_w, new_h = min(new_w, canvas_w), min(new_h, canvas_h)
 
     cropped = working[y:y + h, x:x + w]
     resized = cv2.resize(cropped, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
@@ -154,8 +235,6 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
     # Blend the crop onto a clean backdrop through a soft mask of the product
     # (plus a small margin) so the crop box's edges never show, even when
     # the raw backdrop isn't perfectly uniform.
-    piece_mask = np.zeros(working.shape[:2], np.uint8)
-    cv2.drawContours(piece_mask, pieces, -1, 255, thickness=cv2.FILLED)
     margin = max(3, round(0.01 * limiting_dim))
     piece_mask = cv2.dilate(piece_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1,) * 2))
     alpha = cv2.resize(piece_mask[y:y + h, x:x + w], (new_w, new_h), interpolation=cv2.INTER_LINEAR)
@@ -163,16 +242,25 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
 
     canvas = np.empty((canvas_h, canvas_w, 3), dtype=np.uint8)
     canvas[:] = bg_fill
-    ox, oy = (canvas_w - new_w) // 2, (canvas_h - new_h) // 2
-    region = canvas[oy:oy + new_h, ox:ox + new_w].astype(np.float32)
-    canvas[oy:oy + new_h, ox:ox + new_w] = np.clip(resized * alpha + region * (1 - alpha), 0, 255).astype(np.uint8)
+    # Body centred; a long reflection may run past the canvas edge, so clip.
+    ox, oy = (canvas_w - new_w) // 2, canvas_h // 2 - round(body_h * scale / 2)
+    sx, sy = max(0, -ox), max(0, -oy)
+    cw, ch = min(new_w - sx, canvas_w - max(0, ox)), min(new_h - sy, canvas_h - max(0, oy))
+    dst = canvas[max(0, oy):max(0, oy) + ch, max(0, ox):max(0, ox) + cw]
+    a = alpha[sy:sy + ch, sx:sx + cw]
+    dst[:] = np.clip(resized[sy:sy + ch, sx:sx + cw] * a + dst * (1 - a), 0, 255).astype(np.uint8)
 
-    fill_ratio = max(new_w / canvas_w, new_h / canvas_h)
+    fill_ratio = max(w, body_h) * scale / canvas_limiting_dim
+    floor_y = None if floor is None else oy + round(body_h * scale)
 
     # Confidence: penalize (a) subject touching the original frame edge
     # (may be clipped), (b) very large rotation corrections, (c) a fill
     # ratio far from what we targeted (suggests the crop box was wrong).
-    edge_touch = (x <= 2 or y <= 2 or x + w >= working.shape[1] - 2 or y + h >= working.shape[0] - 2)
+    # A floor reflection running off the bottom is normal for Neuroviz
+    # (11 of 13 raws), not a clipped product.
+    bottom_is_reflection = floor is not None and floor < working.shape[0] - 2
+    edge_touch = (x <= 2 or y <= 2 or x + w >= working.shape[1] - 2
+                  or (y + h >= working.shape[0] - 2 and not bottom_is_reflection))
     fill_error = abs(fill_ratio - target_fill)
     confidence = 1.0
     if edge_touch:
@@ -188,4 +276,6 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
         fill_ratio=round(fill_ratio, 3),
         notes="edge_touch" if edge_touch else "",
         pieces=len(pieces),
+        floor_y=floor_y,
+        body_height=round(body_h * scale),
     )

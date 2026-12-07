@@ -125,10 +125,12 @@ defaults.
    python3 src/cli.py --config config/settings.default.json --calibrate RAW_DIR FINAL_DIR OUT_DIR
    ```
    It pairs the photos (`pairs.json`; ambiguous pairs are listed for a
-   yes/no and left out), measures how much of the frame Sanal's finished
-   products fill, aligns both sides of each pair, and grid-searches the
-   retouch settings against his finals. Output: `calibration_report.json`
-   and `proposed_settings.local.json` (only the changed values).
+   yes/no and left out), lays each raw exactly over its final, and reads
+   Sanal's edit off the pixels: how big he frames the product, his tone
+   curve, his saturation change, and how much of the floor reflection he
+   keeps. Output: `calibration_report.json` (with the error against his
+   finals before and after) and `proposed_settings.local.json` (only the
+   changed values).
 4. Review the proposal, check it on a held-out slice of photos, then ship
    it in the defaults with a new version.
 

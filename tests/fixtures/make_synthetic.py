@@ -17,7 +17,8 @@ import numpy as np
 
 
 def make_product_image(
-    *, size=(1600, 1200), rotation_deg=6.0, reflection_strength=0.85, seed=0, shape="chain", background=250
+    *, size=(1600, 1200), rotation_deg=6.0, reflection_strength=0.85, seed=0, shape="chain", background=250,
+    floor_reflection=0.0, floor_shift=0,
 ) -> np.ndarray:
     """`shape` gives each fake SKU a genuinely different silhouette, not just
     a different color/seed -- a matching script that can't tell two
@@ -72,6 +73,18 @@ def make_product_image(
     refl_center = (cx - 60, cy - 40)
     refl_color = (int(10 * (1 - reflection_strength)),) * 3
     cv2.ellipse(canvas, refl_center, (70, 30), 20, 0, 360, refl_color, -1)
+
+    if floor_reflection:
+        # Neuroviz's glossy floor: a dimmer upside-down copy of the product's
+        # base below it, fading with distance. floor_shift moves the product
+        # down so the reflection can run off the bottom edge.
+        canvas = np.roll(canvas, floor_shift, axis=0)
+        ys = np.nonzero((np.abs(canvas.astype(np.int16) - background).sum(2) > 60).any(1))[0]
+        base = int(ys.max()) + 1
+        reach = min(base - int(ys.min()), h - base)
+        fade = floor_reflection * np.linspace(1, 0.3, reach)[:, None, None]
+        mirrored = canvas[base - reach:base][::-1].astype(np.float32)
+        canvas[base:base + reach] = np.clip(background + (mirrored - background) * fade, 0, 255).astype(np.uint8)
 
     # Slight noise so it's not perfectly flat (more realistic for the subject mask).
     noise = rng.normal(0, 3, canvas.shape).astype(np.int16)

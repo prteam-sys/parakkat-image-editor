@@ -1,13 +1,40 @@
 # Changelog
 
-## 0.2.0 — fixes from the first real-photo test (2026-12-07)
+## 0.2.0 — fixes from the first real-photo test, calibrated on Sanal's edits (2026-12-07)
 
 Tested on 16 real products from parakkatjewels.com (bangles, necklace sets,
 earrings, rings, idols, bracelet, anklet, mangalsutra), made into tilted,
 off-centre "raws". 0.1.0 finished **0 of 16** correctly; 0.2.0 finishes
 **15 of 16**. The remaining one was tilted right at the 8° limit and is
-correctly sent to Exceptions. Still **not calibrated** against Sanal's real
-raw/finished pairs.
+correctly sent to Exceptions.
+
+Then calibrated on the first real set: 15 Neuroviz raws and Sanal's
+finished edits (13 usable pairs, 5 products). On those raws the tool now
+finishes **14 of 15**, matching his framing, reflection and colour; the
+15th is held because Sanal's own final of it (PSR306W-12-021_3) has a grey
+box in the backdrop, so it can't vouch for the match.
+
+### Calibrated (what Sanal actually does, measured pixel-for-pixel)
+- **Floor reflection**: Neuroviz shoots on a glossy floor. Sanal keeps the
+  reflection but darkens it hard (about x0.5 under the product, x0.2 a
+  tenth of its height lower). The tool now finds the floor line (13 of 13
+  within 8 px of his) and does the same. The old deep-black lift is gone:
+  it changed nothing measurable on his pairs at any setting.
+- **Framing**: product body (not body + reflection) centred, longer side at
+  0.60 of the frame (was 0.72 of body + reflection).
+- **Colour**: about 14% less saturation and a gentle tone curve; cuts the
+  colour difference from his finals by about a quarter.
+- **Reflection running off the bottom** of the raw (11 of 15) no longer
+  counts as a clipped product (it sent almost every raw to Exceptions).
+- **Near-black backdrops** (2 of 15 raws came in grey, at 2 and 9) are set
+  to true black.
+- **Fidelity coverage** is measured on the product body, not its
+  reflection (how much reflection a final keeps varies).
+- **Calibration** (`--calibrate`) rewritten: it lays each raw exactly over
+  its final and reads the framing, curve, saturation and reflection off the
+  pixels; re-running it on this set reproduces the shipped values.
+- **Team file names**: `RAW PGB21-26-091_1.webp` raws and `SKU_n.webp`
+  catalogue photos (per shot) work as-is; `.webp` is read and written.
 
 ### Fixed
 - **Black backdrops**: Parakkat's photos are gold on pure black, but the

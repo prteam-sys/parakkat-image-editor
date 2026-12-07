@@ -33,7 +33,6 @@ from app import feedback_log
 from image_engine import align, retouch, export, fidelity, naming
 from pipeline.state import JobStateDB
 
-MASTER_EXTENSIONS = (".jpg", ".jpeg", ".png", ".tif", ".tiff")
 
 
 def _worker_count(cfg: dict) -> int:
@@ -51,11 +50,18 @@ def read_image(path: Path):
         return None
 
 
-def find_master(masters_dir: Path, sku: str) -> Path | None:
-    """Catalogue photo named with the full SKU (PGB27-22-091.jpg), or failing
-    that the design code before the first hyphen (PGB27.jpg)."""
-    for stem in dict.fromkeys([sku, sku.split("-")[0]]):
-        for ext in MASTER_EXTENSIONS:
+def find_master(masters_dir: Path, sku: str, seq: str = "01") -> Path | None:
+    """The catalogue photo of the SAME shot: PGB21-26-091_2.webp for shot 02
+    (how Sanal's finished files are already named). A photo named with just
+    the SKU (PGB21-26-091.jpg, or design code PGB21.jpg) counts as shot 1
+    only -- checking a side view against a front view would send every
+    second and third angle to Exceptions."""
+    n = int(seq)
+    stems = [f"{code}_{s}" for code in (sku, sku.split("-")[0]) for s in (n, seq)]
+    if n == 1:
+        stems += [sku, sku.split("-")[0]]
+    for stem in dict.fromkeys(stems):
+        for ext in sorted(naming.IMAGE_EXTENSIONS):
             for candidate in (masters_dir / f"{stem}{ext}", masters_dir / f"{stem}{ext.upper()}"):
                 if candidate.exists():
                     return candidate
@@ -84,15 +90,16 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
                       f"{', ' + align_result.notes if align_result.notes else ''})",
         }
 
-    retouch_result = retouch.smooth_reflections(align_result.image, cfg)
+    retouch_result = retouch.smooth_reflections(align_result.image, cfg, align_result.floor_y,
+                                                align_result.body_height)
     if retouch_result.confidence < cfg["retouch"]["min_confidence_to_auto_apply"]:
         return {
             "status": "exception", "sku": parsed.sku,
-            "reason": f"Unsure about the reflection retouch (confidence {retouch_result.confidence}, "
-                      f"{retouch_result.shadow_pixels_lifted_pct}% of the product lifted)",
+            "reason": f"Unsure about the retouch (confidence {retouch_result.confidence}"
+                      f"{', ' + retouch_result.notes if retouch_result.notes else ''})",
         }
 
-    master_path = find_master(Path(folders["catalogue_masters"]).expanduser(), parsed.sku)
+    master_path = find_master(Path(folders["catalogue_masters"]).expanduser(), parsed.sku, parsed.seq)
     fid = None  # no master on file yet -- not a failure, just unverifiable; recorded in the result
     if master_path is not None:
         master = read_image(master_path)
@@ -113,6 +120,7 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
         "align_confidence": align_result.confidence,
         "retouch_confidence": retouch_result.confidence,
         "pieces": align_result.pieces,
+        "reflection_faded": retouch_result.reflection_faded,
         "fidelity_checked": fid is not None,
         "fidelity": None if fid is None else {"matches": fid.good_matches, "ssim": fid.ssim_on_matched_region,
                                               "coverage": fid.coverage},

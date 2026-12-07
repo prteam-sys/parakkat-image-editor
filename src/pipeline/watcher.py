@@ -11,9 +11,9 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from image_engine.naming import IMAGE_EXTENSIONS
 from pipeline.state import JobStateDB
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 
 
 def scan_once(incoming_dir: Path, db: JobStateDB) -> int:

@@ -17,7 +17,10 @@ Three signals, all computed in the master's frame after a RANSAC homography:
     score);
   - coverage: share of the master's product silhouette the candidate
     covers. This is what catches a dropped piece -- one earring of a pair
-    passed both other checks in the 2026-12-07 real-photo test.
+    passed both other checks in the 2026-12-07 real-photo test. Measured on
+    the product body only: how much floor reflection a final keeps varies
+    (Sanal kept a flat ring's diamond reflections at full strength), and
+    the reflection is not the product.
 
 A failed check never blocks silently and never ships silently -- it always
 routes to the exceptions queue (config.fidelity_check.action_on_fail).
@@ -31,7 +34,7 @@ import cv2
 import numpy as np
 from skimage.metrics import structural_similarity as ssim
 
-from .align import subject_mask
+from .align import floor_below_all_pieces, product_pieces, subject_mask
 
 
 @dataclass
@@ -53,6 +56,15 @@ def _orb_match(a_gray: np.ndarray, b_gray: np.ndarray):
     matches = bf.match(des1, des2)
     good = [m for m in matches if m.distance < 60]
     return good, kp1, kp2
+
+
+def _body_mask(bgr: np.ndarray, cfg: dict) -> np.ndarray:
+    """Product silhouette with any floor reflection cut off."""
+    mask = subject_mask(bgr, cfg)
+    floor = floor_below_all_pieces(bgr, product_pieces(mask, cfg))
+    if floor is not None:
+        mask[floor:] = 0
+    return mask
 
 
 def _to_master_scale(candidate: np.ndarray, master: np.ndarray) -> np.ndarray:
@@ -81,8 +93,8 @@ def check_against_master(candidate_bgr: np.ndarray, master_bgr: np.ndarray, cfg:
             n_geo = int(inliers.sum())
             warped = cv2.warpPerspective(a_gray, H, (w, h))
             in_view = cv2.warpPerspective(np.full_like(a_gray, 255), H, (w, h)) > 0
-            master_mask = subject_mask(master_bgr, cfg) > 0
-            cand_mask = cv2.warpPerspective(subject_mask(candidate_bgr, cfg), H, (w, h)) > 0
+            master_mask = _body_mask(master_bgr, cfg) > 0
+            cand_mask = cv2.warpPerspective(_body_mask(candidate_bgr, cfg), H, (w, h)) > 0
             region = master_mask & in_view
             if region.sum() > 0:
                 _, smap = ssim(warped, b_gray, full=True, data_range=255)

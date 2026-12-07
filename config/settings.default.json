@@ -24,7 +24,7 @@
   },
   "alignment": {
     "method": "contour_bbox",
-    "target_fill_ratio": 0.72,
+    "target_fill_ratio": 0.6,
     "max_rotation_correction_deg": 8,
     "canvas_size_px": [
       2000,
@@ -34,17 +34,42 @@
     "min_confidence_to_auto_apply": 0.75,
     "background_diff_threshold": 18,
     "min_piece_area_ratio": 0.005,
-    "min_subject_area_ratio": 0.002
+    "min_subject_area_ratio": 0.002,
+    "black_backdrop_below": 24
   },
   "retouch": {
-    "shadow_recovery": {
-      "black_point_target": 18,
-      "lift_strength": 0.35,
-      "mask_feather_px": 6,
-      "apply_only_within_subject_mask": true
+    "_comment": "Fitted to Sanal's first 13 raw/final pairs (2026-12-07). tone_curve maps product lightness (0-255) input->output; chroma_scale <1 = less saturated; reflection_fade = brightness kept below the floor, by distance in product heights.",
+    "tone_curve": {
+      "input": [
+        0,
+        32,
+        64,
+        96,
+        128,
+        160,
+        192,
+        224,
+        255
+      ],
+      "output": [
+        7,
+        26,
+        69,
+        102,
+        131,
+        158,
+        187,
+        218,
+        245
+      ]
     },
-    "highlight_protect": {
-      "white_point_ceiling": 245
+    "chroma_scale": 0.86,
+    "mask_feather_px": 6,
+    "reflection_fade": {
+      "at_floor": 0.75,
+      "settles_at": 0.15,
+      "decay_body_heights": 0.03,
+      "gone_by_body_heights": 0.4
     },
     "min_confidence_to_auto_apply": 0.7
   },
@@ -96,8 +121,8 @@
   },
   "calibration": {
     "min_pairs_recommended": 40,
-    "last_calibrated": null,
-    "calibrated_against_library_count": 0
+    "last_calibrated": "2026-12-07",
+    "calibrated_against_library_count": 13
   },
   "update_feed": {
     "github_repo": "prteam-sys/parakkat-image-editor",

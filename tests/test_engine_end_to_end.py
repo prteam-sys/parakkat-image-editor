@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,14 +79,14 @@ def test_full_pipeline_per_sku(sku, tmp_path):
 
     retouch_result = retouch.smooth_reflections(align_result.image, CFG)
     assert retouch_result.confidence >= 0.0
-    # The deep-black patch should be measurably lifted (average L channel up),
+    # The tone curve lifts the deepest blacks inside the product a little,
     # AND the untouched white background/corners must be bit-identical --
-    # this is the regression test for the white_point_ceiling bug where the
-    # whole canvas got crushed toward the ceiling instead of just the lifted
-    # shadow pixels.
+    # the regression test for the white_point_ceiling bug where the whole
+    # canvas got crushed instead of just the product.
     before_gray = cv2.cvtColor(align_result.image, cv2.COLOR_BGR2GRAY)
     after_gray = cv2.cvtColor(retouch_result.image, cv2.COLOR_BGR2GRAY)
-    assert after_gray.mean() >= before_gray.mean()
+    deep = (align.subject_mask(align_result.image, CFG) > 0) & (before_gray < 8)
+    assert deep.any() and after_gray[deep].mean() > before_gray[deep].mean()
     corner = 20
     assert (before_gray[:corner, :corner] == after_gray[:corner, :corner]).all(), (
         "retouch must not alter untouched background pixels"
@@ -159,3 +160,52 @@ def test_fidelity_flags_a_missing_piece():
     assert ok.passed, ok.notes
     res = fidelity.check_against_master(half, master, CFG)
     assert not res.passed and "partly_missing" in res.notes
+
+
+def test_floor_reflection_is_found_faded_and_not_an_edge_problem():
+    """Neuroviz shoots on a glossy floor and the reflection usually runs off
+    the bottom of the frame (11 of the first 13 raws). That must not count
+    as a clipped product, the body (not body + reflection) must be what's
+    centred, and the reflection must come out darker, the body not."""
+    raw = make_product_image(rotation_deg=0, shape="idol", background=0, seed=1, reflection_strength=0,
+                             floor_reflection=0.8, floor_shift=150)
+    m = align.subject_mask(raw, CFG)
+    assert np.nonzero(m)[0].max() >= raw.shape[0] - 3, "fixture: reflection should reach the bottom edge"
+    assert abs(align.find_floor_line(raw, m) - (600 + 260 + 150)) <= 8  # idol base: cy + 260, shifted
+
+    a = align.align_and_crop(raw, CFG)
+    assert "edge_touch" not in a.notes and a.confidence >= CFG["alignment"]["min_confidence_to_auto_apply"]
+    canvas_h = a.image.shape[0]
+    assert abs((a.floor_y - a.body_height / 2) - canvas_h / 2) <= 3, "the body is centred"
+
+    r = retouch.smooth_reflections(a.image, CFG, a.floor_y, a.body_height)
+    assert r.reflection_faded
+    g0, g1 = (cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(float) for im in (a.image, r.image))
+    band = a.body_height // 10
+    below, above = slice(a.floor_y + 5, a.floor_y + band), slice(a.floor_y - band, a.floor_y - 5)
+    assert g1[below].sum() < 0.5 * g0[below].sum(), "reflection darkened"
+    assert abs(g1[above].sum() / g0[above].sum() - 1) < 0.1, "body only gets the gentle tone curve"
+
+
+def test_no_floor_inside_a_product_that_has_no_reflection():
+    """No reflection -> no floor, or one at the very bottom: a floor line
+    through the product would darken the product itself."""
+    for shape in ("pendant", "chain", "earrings", "idol"):
+        raw = make_product_image(rotation_deg=0, shape=shape, background=0, seed=2, reflection_strength=0)
+        m = align.subject_mask(raw, CFG)
+        f = align.find_floor_line(raw, m)
+        assert f is None or f >= np.nonzero(m)[0].max() - 3, f"{shape}: floor at {f} cuts the product"
+
+
+def test_team_raw_names_and_webp_are_accepted(tmp_path):
+    """The team's own naming ("RAW PGB21-26-091_3.webp") works as-is, and
+    webp (what Neuroviz delivers) exports."""
+    p = naming.parse_filename("RAW PGB21-26-091_3.webp", CFG)
+    assert p is not None and (p.sku, p.stage, p.seq, p.ext) == ("PGB21-26-091", "raw", "03", "webp")
+    assert naming.parse_filename("PGB21-26-091_1.webp", CFG) is None, "a finished file is not a raw"
+
+    cfg = json.loads(json.dumps(CFG))
+    cfg["export_sizes"] = {"shopify": {"size": [512, 512], "format": "webp", "quality": 90}}
+    img = make_product_image(rotation_deg=0, shape="chain", background=0)
+    (out,) = export.export_all(img, "PGB21-26-091", "03", tmp_path, cfg)
+    assert out.name == "PGB21-26-091__shopify__03.webp" and cv2.imread(str(out)).shape == (512, 512, 3)

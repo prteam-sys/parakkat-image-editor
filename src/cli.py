@@ -35,7 +35,7 @@ def main():
         from calibration.calibrate import run_calibration
         raw, final, out = (Path(p) for p in args.calibrate)
         report = run_calibration(raw, final, cfg, out)
-        print(json.dumps({k: report[k] for k in ("pairing", "finished_photo_fill_ratios", "enough_pairs")}, indent=1))
+        print(json.dumps({k: report.get(k) for k in ("pairing", "pairs_used", "body_fill", "error_vs_finals_as_is", "error_vs_finals_with_fit", "enough_pairs")}, indent=1))
         print(f"Wrote {out / 'proposed_settings.local.json'} and calibration_report.json")
         return
 

@@ -38,6 +38,8 @@ def export_all(bgr: np.ndarray, sku: str, seq: str, output_root: Path, cfg: dict
             ok, data = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, quality])
         elif fmt.lower() == "png":
             ok, data = cv2.imencode(".png", canvas)
+        elif fmt.lower() == "webp":
+            ok, data = cv2.imencode(".webp", canvas, [cv2.IMWRITE_WEBP_QUALITY, quality])
         else:
             raise ValueError(f"Unsupported export format in config: {fmt}")
         if not ok:
