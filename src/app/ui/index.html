@@ -140,6 +140,10 @@
   .compare img, .compare .ph { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
   .compare figcaption { padding: 9px 13px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
   .compare figcaption b { color: var(--text); font-weight: 600; }
+  .touch-fig { margin: 0 auto; width: min(760px, 100%); background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .touch-fig img { display: block; width: 100%; aspect-ratio: 1; cursor: crosshair; }
+  .touch-fig.busy img { cursor: progress; opacity: .8; }
+  .touch-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
   .toast { position: fixed; right: 22px; bottom: 22px; background: var(--panel-2); border: 1px solid var(--line); padding: 11px 16px; border-radius: 12px; box-shadow: var(--shadow); opacity: 0; transform: translateY(8px); transition: opacity .25s, transform .25s; pointer-events: none; z-index: 30; }
   .toast.show { opacity: 1; transform: none; }
 
@@ -325,6 +329,7 @@
     <header>
       <h3 id="cmp-title"></h3>
       <div class="spacer"></div>
+      <button class="btn" id="cmp-fix" title="Remove a black camera reflection with one click">Fix reflections</button>
       <button class="btn" id="cmp-open">Open photo</button>
       <button class="btn" id="cmp-show">Show in Finder</button>
       <button class="btn ghost" onclick="closeModal()" aria-label="Close">Close</button>
@@ -334,6 +339,17 @@
       <figure><div class="ph" id="cmp-after"></div><figcaption><b>After</b> · <span id="cmp-after-name"></span></figcaption></figure>
     </div>
     <p class="muted" id="cmp-check" style="margin:12px 2px 0"></p>
+    <div id="touch" hidden>
+      <p class="muted" style="margin:0 2px 10px">Click inside each black camera reflection on the gold. Each click fixes one;
+        <b>Undo</b> takes back the last. Nothing changes on disk until you press <b>Save</b>.</p>
+      <figure class="touch-fig"><img id="touch-img" alt="The finished photo: click a reflection" onclick="touchClick(event)"></figure>
+      <div class="touch-bar">
+        <span id="touch-msg" class="muted"></span><div class="spacer"></div>
+        <button class="btn" id="touch-undo" onclick="touchUndo()">Undo</button>
+        <button class="btn ghost" onclick="touchCancel()">Cancel</button>
+        <button class="btn ok" id="touch-save" onclick="touchSave()">Save</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -520,7 +536,10 @@ function renderEyes(items) {
 }
 
 // ---------------- compare ----------------
+let cmpPath = null, touchBusy = false;
 async function openCompare(path) {
+  cmpPath = path; setTouchMode(false);
+  $('#cmp-fix').onclick = () => startTouch(path);
   $('#cmp-title').textContent = path.split(/[\\/]/).pop();
   for (const id of ['#cmp-before', '#cmp-after']) $(id).replaceWith(h('div', { class: 'ph', id: id.slice(1) }));
   $('#cmp-after-name').textContent = ''; $('#cmp-check').textContent = '';
@@ -535,7 +554,43 @@ async function openCompare(path) {
     ? `Double-checked against the catalogue photo: same product, ${Math.round(r.fidelity.coverage * 100)}% of it covered.`
     : 'No catalogue photo of this shot to double-check against.';
 }
-function closeModal() { $('#modal').hidden = true; }
+function closeModal() { if (!$('#touch').hidden) touchCancel(); $('#modal').hidden = true; }
+
+// ---------------- fix reflections ----------------
+function setTouchMode(on) {
+  $('#touch').hidden = !on; $('.compare').hidden = on; $('#cmp-check').hidden = on;
+  for (const id of ['#cmp-fix', '#cmp-open', '#cmp-show']) $(id).hidden = on;
+}
+function touchState(n, msg) {
+  $('#touch-undo').disabled = !n; $('#touch-save').disabled = !n;
+  $('#touch-msg').textContent = msg ?? (n ? `${n} fixed. Click the next one, or Save.` : 'Click inside a black reflection.');
+}
+async function startTouch(path) {
+  setTouchMode(true); $('#touch-img').removeAttribute('src'); touchState(0, 'Getting the photo ready…');
+  const r = await api().touchup_open(path);
+  if (!r.ok) return touchState(0, r.why);
+  $('#touch-img').src = r.image; touchState(0);
+}
+async function touchClick(e) {
+  const img = e.currentTarget;
+  if (touchBusy || !img.src) return;
+  const b = img.getBoundingClientRect();
+  touchBusy = true; img.parentElement.classList.add('busy'); $('#touch-msg').textContent = 'Fixing…';
+  try {
+    const r = await api().touchup_click((e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height);
+    if (r.image) img.src = r.image;
+    touchState(r.fixes, r.ok ? undefined : r.why);
+  } finally { touchBusy = false; img.parentElement.classList.remove('busy'); }
+}
+async function touchUndo() { const r = await api().touchup_undo(); if (r.image) $('#touch-img').src = r.image; touchState(r.fixes); }
+async function touchSave() {
+  $('#touch-save').disabled = true; $('#touch-msg').textContent = 'Saving every size…';
+  const r = await api().touchup_save();
+  if (!r.ok) return touchState(0, r.why);
+  toast(`Saved: ${r.fixes} reflection${r.fixes > 1 ? 's' : ''} fixed, in every size`);
+  openCompare(cmpPath); refresh();
+}
+function touchCancel() { api().touchup_close(); setTouchMode(false); }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 
 // ---------------- actions ----------------

@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.6.0 — one-click fix for big black camera reflections (2026-12-10)
+
+The owner asked for a real fix for the big black camera and photographer
+reflections on mirror-polished gold (the back of the Ganesha idol), the
+one gap 0.5.0 left open.
+
+- **Fix reflections.** Open a finished photo (*Recently finished*), press
+  *Fix reflections* and click inside each black reflection. Each click
+  fixes one in about half a second; *Undo* takes back the last; *Save*
+  rewrites every size (Shopify, Meta, Instagram, with the SKU label if
+  it's on). The view is cropped to the piece, so small reflections are
+  easy to hit.
+- **What a click does** (`src/image_engine/touchup.py`, settings in
+  `config.touchup`):
+  - From the darkest point near the click, it takes the connected area
+    darker than halfway to the lit metal around it, plus its soft edge.
+  - It refuses a spot that isn't near-black (real reflections are 1–24%
+    of the lit metal's lightness), an area that runs on past 35% of the
+    piece's height (shading, not a reflection), an opening (mostly neutral
+    black: the backdrop shows through) and the outline's dark rim.
+  - The area is rebuilt as the smooth surface the lit gold around it
+    implies (a membrane fill in linear light), from gold pixels only, so
+    enamel beside it never tints it. A soft shadow of the old darkness is
+    kept (blurred at least as wide as the reflection itself, `keep_shade`
+    1.6): the camera's shape goes, the polish stays, as Sanal and
+    professional retouchers do it.
+- **Checked against Sanal's own repaints** on 14 raws: clicking each area
+  he painted over gives a result 1–10 L* from his (median about 3) on 13
+  of 15; the tool alone was 23–52 L* off. The 2 misses: a click on the
+  base's bottom band (the selection ran along the base) and a tiny spot.
+  The Ganesha back takes two clicks. On the real raw: about 1.7 s to open
+  a photo, 0.5–0.7 s per click, 0.7 s to save every size.
+- **Why a click and not automatic:** no published method tells a camera
+  reflection from painted eyes, a navel, petal creases or openings in a
+  single photo; industrial inspection uses a second photo under other
+  light, or a person pointing. Clicking every dark blob automatically
+  erased eyes and left pale patches in drapery folds.
+- **Each fix is logged** (`touchup` in `feedback_log.jsonl`: where, and
+  whether it was taken), so Sanal's clicks become examples for a later
+  automatic version.
+
 ## 0.5.0 — black specks healed, framing like Sanal's latest, optional SKU label (2026-12-10)
 
 From comparing 6 tool outputs with Sanal's manual edits of the same photos

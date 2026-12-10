@@ -173,6 +173,12 @@ GUIDE_HTML = """
   <li><b>The floor reflection</b> under the product is darkened, and the product is
   straightened, centred and sized the same way every time.</li>
 </ul>
+<p><b>Big black camera reflections</b> (the camera or the photographer mirrored as a
+black shape on polished gold): open the photo in <i>Recently finished</i>, press
+<i>Fix reflections</i> and click inside each black shape. It is rebuilt in the
+piece's own gold, keeping a soft shadow so it still looks polished. <i>Undo</i>
+takes back the last click; <i>Save</i> updates every size. Openings, the outline
+and shading are left alone even if clicked.</p>
 <p><b>SKU under the product (optional).</b> Turn on <i>Write the SKU under the
 product</i> to print it in small white letters below the piece, the way the
 catalogue photos have it. The SKU is read from the file name

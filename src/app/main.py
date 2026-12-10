@@ -30,7 +30,7 @@ if not getattr(sys, "frozen", False):
 from app import __version__, feedback_log  # noqa: E402
 from app.update_checker import check_for_update  # noqa: E402
 from image_engine.naming import GUIDE_HTML  # noqa: E402
-from pipeline.queue import read_image, run_batch  # noqa: E402
+from pipeline.queue import read_image, run_batch, save_finished  # noqa: E402
 from pipeline.state import JobStateDB  # noqa: E402
 from pipeline.watcher import scan_once  # noqa: E402
 
@@ -101,8 +101,10 @@ def _select_in_finder(path: str) -> None:
 
 def _data_url(path: Path, size: int) -> str | None:
     img = read_image(path)
-    if img is None:
-        return None
+    return None if img is None else _jpeg_url(img, size)
+
+
+def _jpeg_url(img, size: int) -> str | None:
     import cv2
     s = size / max(img.shape[:2])
     if s < 1:
@@ -126,6 +128,7 @@ class Api:
         self._last_scan = {"new": 0, "already_finished": 0, "ignored": 0, "at": 0.0}
         self._update: dict | None = None
         self._thumbs: dict = {}
+        self._touch: dict | None = None  # the photo open in Fix reflections
         self._reload()
         threading.Thread(target=self._watch_loop, daemon=True).start()
         threading.Thread(target=self._check_update_quietly, daemon=True).start()
@@ -270,6 +273,82 @@ class Api:
     def mark_handled(self, path: str):
         return {"ok": self.db.mark_handled(path)}
 
+    # --- one-click reflection fix ---
+    _TOUCH_WHY = {
+        "not_dark": "That spot isn't a black reflection. Click right inside the black shape.",
+        "too_big": "That dark area runs on too far to be a reflection (shading or the edge). Left as it is.",
+        "opening": "That's an opening: the backdrop shows through. Left as it is.",
+        "outside": "That's outside the product.",
+        "no_metal": "There's no gold around that spot to rebuild it from.",
+    }
+
+    def touchup_open(self, path: str):
+        """Re-renders the finished photo (before its label) for touch-up."""
+        import cv2
+        from image_engine import align, retouch
+        job = self.db.get(path)
+        img = read_image(Path(path)) if job is not None and job["status"] == "done" else None
+        if img is None:
+            return {"ok": False, "why": "This photo isn't finished yet."}
+        a = align.align_and_crop(img, self.cfg)
+        r = retouch.smooth_reflections(a.image, self.cfg, a.floor_y, a.body_height)
+        product = align.subject_mask(r.image, self.cfg)
+        if a.floor_y is not None:
+            product[a.floor_y:] = 0
+        x, y, w, h = cv2.boundingRect(product)
+        # Shown cropped square around the piece, so small reflections are easy to hit.
+        H, W = product.shape
+        side = min(W, H, round(max(w, h) * 1.1))
+        x0 = min(max(0, x + w // 2 - side // 2), W - side)
+        y0 = min(max(0, y + h // 2 - side // 2), H - side)
+        self._touch = {"path": path, "stack": [r.image], "product": product, "crop": (x0, y0, side),
+                       "size": a.body_height or max(w, h), "clicks": []}
+        return {"ok": True, "image": self._touch_view(), "fixes": 0}
+
+    def _touch_view(self) -> str | None:
+        x0, y0, side = self._touch["crop"]
+        return _jpeg_url(self._touch["stack"][-1][y0:y0 + side, x0:x0 + side], 1000)
+
+    def touchup_click(self, fx: float, fy: float):
+        from image_engine import touchup
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        img = t["stack"][-1]
+        x0, y0, side = t["crop"]
+        x = min(img.shape[1] - 1, max(0, x0 + round(fx * side)))
+        y = min(img.shape[0] - 1, max(0, y0 + round(fy * side)))
+        lcfg, tcfg = self.cfg["retouch"]["reflection_lift"], self.cfg["touchup"]
+        mask, why = touchup.select_reflection(img, t["product"], t["size"], x, y, tcfg, lcfg)
+        t["clicks"].append({"x": round(fx, 4), "y": round(fy, 4), "result": why or "fixed"})
+        if mask is None:
+            return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "fixes": len(t["stack"]) - 1}
+        t["stack"].append(touchup.fill_reflection(img, mask, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"])))
+        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1}
+
+    def touchup_undo(self):
+        t = self._touch
+        if t is None or len(t["stack"]) < 2:
+            return {"ok": False, "fixes": 0}
+        t["stack"].pop()
+        t["clicks"].append({"result": "undo"})
+        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1}
+
+    def touchup_save(self):
+        """Rewrites every size of the finished photo with the fixes."""
+        t = self._touch
+        if t is None or len(t["stack"]) < 2:
+            return {"ok": False, "why": "Nothing fixed yet."}
+        save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
+        feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"])
+        self._thumbs.clear()
+        fixes, self._touch = len(t["stack"]) - 1, None
+        return {"ok": True, "fixes": fixes}
+
+    def touchup_close(self):
+        self._touch = None
+        return {"ok": True}
+
     # --- folders and options ---
     def choose_folder(self, kind: str):
         if kind not in CHOOSABLE_FOLDERS or self.window is None:
@@ -377,11 +456,20 @@ def selftest() -> int:
     counts = run_batch(db_path, cfg, folders)
     exports = sorted(str(p.relative_to(shoot)) for p in shoot.rglob("*.*") if p not in raws)
     again = scan_once(Path(folders["incoming_raw"]), db, cfg, folders, settle_sec=0)
-    ok = (first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
+    # Fix reflections: a black reflection on a gold disc is rebuilt in gold.
+    from image_engine import touchup
+    disc = np.zeros((400, 400, 3), np.uint8)
+    cv2.circle(disc, (200, 200), 170, (40, 170, 215), -1)
+    disc[150:250, 185:215] = (5, 16, 20)  # near-black, gold-tinted
+    prod = (disc.max(axis=2) > 0).astype(np.uint8) * 255
+    tc, lc = cfg["touchup"], cfg["retouch"]["reflection_lift"]
+    m, _ = touchup.select_reflection(disc, prod, 340, 200, 200, tc, lc)
+    fixed = m is not None and touchup.fill_reflection(disc, m, prod, 340, tc, lc)[200, 200].mean() > 60
+    ok = (fixed and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
           and "IMG_0001 edited.webp" in exports and "SELF-1.5_1.webp" in exports
           and again == {"new": 0, "already_finished": 2, "ignored": 2} and UI_INDEX.exists())
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
-          f"rescan={again} ui={UI_INDEX.exists()} config={CONFIG_DEFAULT}")
+          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} config={CONFIG_DEFAULT}")
     if not ok:
         print(json.dumps(feedback_log.read_recent(Path(folders["logs"])), indent=1))
     return 0 if ok else 1

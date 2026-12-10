@@ -1,1 +1,1 @@
-__version__ = "0.5.0"  # single source: the window title, update check and Mac bundle all read this
+__version__ = "0.6.0"  # single source: the window title, update check and Mac bundle all read this

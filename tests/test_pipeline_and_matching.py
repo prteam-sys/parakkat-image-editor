@@ -216,3 +216,53 @@ def test_find_master_matches_the_same_shot(tmp_path):
     assert find_master(tmp_path, "PGB21-26-091", "03") is None
     assert find_master(tmp_path, "PIDRGG89-003", "01").name == "PIDRGG89.jpg"
     assert find_master(tmp_path, "PIDRGG89-003", "02") is None
+
+
+def test_fix_reflections_rewrites_every_size_and_logs_the_click(tmp_path):
+    """The app flow: open a finished photo, click the reflection, undo,
+    click again, save: every export size is rewritten with the fix."""
+    import json as _json
+    import numpy as np
+    from app.main import Api
+    from image_engine.touchup import inside_silhouette
+    from pipeline.queue import process_one
+    from tests.test_engine_end_to_end import _gold_with_reflection
+
+    img, *_ = _gold_with_reflection()
+    raw = tmp_path / "in" / "RAW PGB27-22-091_1.png"
+    raw.parent.mkdir()
+    cv2.imwrite(str(raw), cv2.copyMakeBorder(img, 150, 150, 350, 350, cv2.BORDER_CONSTANT, value=0))
+    cfg = _json.loads((ROOT / "config" / "settings.default.json").read_text())
+    folders = {"catalogue_masters": str(tmp_path / "none"), "incoming_raw": str(raw.parent), "logs": str(tmp_path / "logs")}
+    assert process_one(raw, cfg, folders)["status"] == "done"
+    shop = raw.parent / "PGB27-22-091_1.webp"
+    before = cv2.imread(str(shop))
+
+    class _DB:
+        def get(self, path):
+            return {"status": "done"}
+    api = Api.__new__(Api)
+    api.cfg, api.folders, api.db, api._thumbs, api._touch = cfg, folders, _DB(), {}, None
+
+    assert api.touchup_open(str(raw))["ok"]
+    t = api._touch
+    canvas = t["stack"][0]
+    L = cv2.cvtColor(canvas, cv2.COLOR_BGR2LAB)[..., 0]
+    ys, xs = np.nonzero((L < 25) & inside_silhouette(t["product"]) & (cv2.cvtColor(canvas, cv2.COLOR_BGR2HSV)[..., 1] > 60))
+    x0, y0, side = t["crop"]
+    fx, fy = (np.median(xs) - x0) / side, (np.median(ys) - y0) / side  # a click on the cropped view
+
+    assert api.touchup_save()["ok"] is False, "nothing to save before a fix"
+    assert api.touchup_click(fx, fy)["fixes"] == 1
+    assert api.touchup_undo()["fixes"] == 0
+    assert api.touchup_click(fx, fy)["fixes"] == 1
+    assert api.touchup_save() == {"ok": True, "fixes": 1}
+
+    after = cv2.imread(str(shop))
+    cx, cy = round(np.median(xs) * after.shape[1] / canvas.shape[1]), round(np.median(ys) * after.shape[0] / canvas.shape[0])
+    spot = (slice(cy - 5, cy + 6), slice(cx - 3, cx + 4))
+    assert after[spot].mean() > 3 * before[spot].mean(), "the 1024 photo has the reflection fixed"
+    for sub in ("Meta", "Instagram"):
+        assert (raw.parent / sub / "PGB27-22-091_1.jpg").stat().st_mtime >= shop.stat().st_mtime - 5
+    log = [_json.loads(x) for x in (tmp_path / "logs" / "feedback_log.jsonl").read_text().splitlines()]
+    assert log[-1]["type"] == "touchup" and [c["result"] for c in log[-1]["clicks"]] == ["fixed", "undo", "fixed"]

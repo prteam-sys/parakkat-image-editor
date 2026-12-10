@@ -149,11 +149,7 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
             return {"status": "exception", "sku": sku,
                     "reason": f"Doesn't match catalogue photo: {fid.notes}"}
 
-    finished = retouch_result.image
-    label = naming.label_sku(path.name, cfg) if cfg["sku_label"]["enabled"] else None
-    if label:  # after the catalogue check: the letters are not part of the product
-        finished = export.add_sku_label(finished, label, cfg["sku_label"])
-    written = export.export_all(finished, naming.output_stem(path.name, cfg), destination(path, cfg, folders), cfg)
+    written, label = save_finished(retouch_result.image, path, cfg, folders)
 
     return {
         "status": "done",
@@ -170,6 +166,16 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
                                               "coverage": fid.coverage},
         "exports": [str(p) for p in written],
     }
+
+
+def save_finished(canvas: np.ndarray, path: Path, cfg: dict, folders: dict) -> tuple[list[Path], str | None]:
+    """Writes every export size of a finished canvas for the raw at `path`
+    (also used by the reflection touch-up). The SKU label goes on last: the
+    letters are not part of the product."""
+    label = naming.label_sku(path.name, cfg) if cfg["sku_label"]["enabled"] else None
+    if label:
+        canvas = export.add_sku_label(canvas, label, cfg["sku_label"])
+    return export.export_all(canvas, naming.output_stem(path.name, cfg), destination(path, cfg, folders), cfg), label
 
 
 def _route_to_exceptions(path: Path, sku: str | None, reason: str, folders: dict) -> None:

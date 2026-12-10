@@ -362,3 +362,47 @@ def test_sku_label_is_written_under_the_product_only_when_switched_on(tmp_path):
     assert white.sum() > 100, "white letters under the product"
     cols = np.nonzero(white.any(axis=0))[0]
     assert abs((cols.min() + cols.max()) / 2 - zone.shape[1] / 2) < 0.03 * zone.shape[1], "centred"
+
+
+def _gold_with_reflection(h=900, w=900):
+    """A shaded gold disc with a black camera reflection (gold-tinted
+    near-black, soft-edged), a green enamel patch beside it and an opening."""
+    gold = np.array([40, 170, 210], np.float32)  # BGR
+    yy, xx = np.mgrid[:h, :w]
+    disc = (yy - h // 2) ** 2 + (xx - w // 2) ** 2 < (0.42 * h) ** 2
+    img = np.zeros((h, w, 3), np.float32)
+    img[disc] = (gold * (0.75 + 0.25 * (xx / w))[..., None])[disc]
+    refl = np.zeros((h, w), np.float32)
+    refl[300:460, 300:340] = 1
+    refl = cv2.GaussianBlur(refl, (0, 0), 3)
+    img = img * (1 - 0.93 * refl[..., None])  # L* about 5, gold-tinted, as measured on the raws
+    green = (yy > 300) & (yy < 460) & (xx > 341) & (xx < 380)  # enamel right against it
+    img[green] = (60, 190, 40)
+    hole = (yy - 450) ** 2 + (xx - 600) ** 2 < 25 ** 2
+    img[hole] = 0
+    product = (disc & ~hole).astype(np.uint8) * 255
+    return img.astype(np.uint8), product, refl > 0.5, green, hole, gold
+
+
+def test_one_click_fixes_a_black_reflection_in_the_pieces_own_gold():
+    from image_engine import touchup
+    img, product, refl, green, hole, gold = _gold_with_reflection()
+    tcfg, lcfg = CFG["touchup"], CFG["retouch"]["reflection_lift"]
+    size = 760
+
+    mask, why = touchup.select_reflection(img, product, size, 320, 380, tcfg, lcfg)
+    assert why == "" and mask[refl].mean() > 0.97, "the whole reflection is selected"
+    assert not mask[green | hole].any(), "not the enamel beside it, not the opening"
+    out = touchup.fill_reflection(img, mask, product, size, tcfg, lcfg)
+
+    inside = _lab(out[refl]).mean(0)
+    around = _lab(img[(np.abs(np.mgrid[:900, :900][1] - 320) < 70) & ~refl & ~green
+                      & (np.abs(np.mgrid[:900, :900][0] - 380) < 80)]).mean(0)
+    assert inside[0] > 0.6 * around[0], f"rebuilt as gold: L* {inside[0]:.0f} vs {around[0]:.0f} around"
+    assert abs(np.degrees(np.arctan2(inside[2], inside[1]) - np.arctan2(around[2], around[1]))) < 4, \
+        "in the gold's own colour, no green from the enamel beside it"
+    far = cv2.dilate(mask.astype(np.uint8), np.ones((41, 41), np.uint8)) == 0
+    assert (out[far] == img[far]).all(), "nothing else changes"
+
+    assert touchup.select_reflection(img, product, size, 600, 450, tcfg, lcfg) == (None, "opening")
+    assert touchup.select_reflection(img, product, size, 600, 300, tcfg, lcfg) == (None, "not_dark")

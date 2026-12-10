@@ -50,6 +50,12 @@ def log_feedback(logs_dir: Path, *, message: str, related_sku: str | None = None
     _append(logs_dir, entry)
 
 
+def log_touchup(logs_dir: Path, *, file_path: str, clicks: list) -> None:
+    """Each reflection fixed by hand: where (as shares of the photo) and
+    whether the tool took it. Labelled examples for a future automatic fix."""
+    _append(logs_dir, {"type": "touchup", "ts": time.time(), "file": file_path, "clicks": clicks})
+
+
 _append_lock = threading.Lock()  # batch worker threads all append to the same file
 
 

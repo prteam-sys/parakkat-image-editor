@@ -158,3 +158,50 @@ photos. Gaps found:
 - Rose and red gold: by estimate their hue (about 50–65°) is inside the band. Not yet checked on a real photo.
 - Oxidised silver and white gold: they are neutral, so their reflections are left alone.
 - Small painted-black eyes on a small figure (under 2% of the product's height) could be taken for specks.
+
+## 7. 0.6.0: the big black camera reflections (2026-12-10)
+
+**What Sanal actually paints over.** His finals were registered on the
+14 raws and every area he made more than 18 L* lighter was listed. He
+repaints dark reflection shapes on smooth, plain polished surfaces: the
+Ganesha back, the trunk curl, ring shanks, a pendant's bail, petal faces.
+Of all large dark areas (L* < 22), he repainted only those; openings,
+gaps, outlines, eyes and creases he kept. His overall tone already matches
+the tool's (per lightness band within 3–6 L*), so the gap is these shapes,
+not a tone curve.
+
+**Research (19 searches).**
+- No published method segments environment reflections on polished metal
+  apart from dark design in one photo. Single-image reflection removal is
+  for glass. Highlight detectors (SHIQ, research-only licence) find bright
+  spots, and admit they can't tell bright material from highlight.
+  Industrial inspection of shiny parts uses several photos under changing
+  light (photometric stereo, deflectometry).
+- Professional retouchers rebuild a camera reflection as a designed
+  gradient that keeps dark tones; a flat fill "looks a bit flat".
+- Commercial services (Pixelz from $0.95/image, FixThePhoto from $6) do it
+  by hand.
+- Fill methods for a Mac CPU: membrane/biharmonic fills suit smooth metal;
+  LaMa (Apache-2.0, 37–208 MB) and MI-GAN (MIT) are untested on gold and
+  not needed for smooth surfaces.
+- Shoot side: a convex mirror's image shrinks as R/(R+2d), so doubling the
+  camera distance (with a longer lens for the same framing) roughly halves
+  the camera's reflection; raising the camera slides it off the front;
+  polarisers don't help on metal; a lens-hole card still reflects its hole.
+
+**Built: the one-click fix** (section 0.6.0 of the changelog). Checked by
+clicking each area Sanal repainted: 1–10 L* from his result (median ~3)
+on 13 of 15, against 23–52 for the tool alone. Sanal keeps a darker band
+where the reflection was; matching it took keeping a soft shadow
+(`keep_shade` 1.6), blurred at least as wide as the reflection so its
+shape never survives (a fixed blur kept a wide reflection's black core). Tried and rejected on the way: the
+fill's grain measured as a plain standard deviation (the engraving around
+made it sandy; now a robust MAD, halved); pinning the fill to the
+reflection's rim (the rim is often the highlight, so the fill came out
+pale; now pinned to the smoothed tone of the gold around); enamel as a
+source (a green scarf tinted the fill; now gold pixels only).
+
+**Not automatic.** A test that clicked every near-black blob on the
+owner's WhatsApp examples erased Lakshmi's eyes and left pale patches in
+the Ram pendant's drapery. The clicks Sanal makes are logged; enough of
+them could train an automatic version later.
