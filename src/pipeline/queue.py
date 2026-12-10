@@ -149,8 +149,11 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
             return {"status": "exception", "sku": sku,
                     "reason": f"Doesn't match catalogue photo: {fid.notes}"}
 
-    written = export.export_all(retouch_result.image, naming.output_stem(path.name, cfg),
-                                destination(path, cfg, folders), cfg)
+    finished = retouch_result.image
+    label = naming.label_sku(path.name, cfg) if cfg["sku_label"]["enabled"] else None
+    if label:  # after the catalogue check: the letters are not part of the product
+        finished = export.add_sku_label(finished, label, cfg["sku_label"])
+    written = export.export_all(finished, naming.output_stem(path.name, cfg), destination(path, cfg, folders), cfg)
 
     return {
         "status": "done",
@@ -160,6 +163,8 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
         "pieces": align_result.pieces,
         "reflection_faded": retouch_result.reflection_faded,
         "reflections_lifted": retouch_result.lifted_share,
+        "specks_healed": retouch_result.specks_healed,
+        "sku_label": label,
         "fidelity_checked": fid is not None,
         "fidelity": None if fid is None else {"matches": fid.good_matches, "ssim": fid.ssim_on_matched_region,
                                               "coverage": fid.coverage},

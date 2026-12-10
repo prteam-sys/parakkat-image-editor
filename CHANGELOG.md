@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.5.0 — black specks healed, framing like Sanal's latest, optional SKU label (2026-12-10)
+
+From comparing 6 tool outputs with Sanal's manual edits of the same photos
+(2026-12-10). The owner's rulings: each piece keeps its own colour (no
+house gold); the SKU label is optional, added when the user switches it on.
+
+- **Small black specks on the gold are healed.** Dust, pits and the camera
+  lens mirrored as a black dot in a bead or dome are filled with the gold
+  around them. The tool left 30–106 per photo, Sanal 19–34. A speck is
+  compact (not a line), at most 2% of the product's height across, sits on
+  lit metal, and is deep: its darkest point is at most 30% of the lightness
+  around it. The rule was fitted on Sanal's own edits of 14 raws. He heals
+  the deep dots and leaves medium-dark ones, which are texture
+  (granulation, shading between beads). 91% of the dots the tool heals, he
+  healed too. Kept: dots at the edge of an opening, granulation, engraving,
+  eyes. Each photo's result records `specks_healed`. Settings are in
+  `config.retouch.speck_heal`.
+- **Framing follows Sanal's latest edits:**
+  - the product fills 64% of the height (was 60%; his range 61–66%);
+  - its body is centred 49% down (was 50%).
+- **Optional SKU label.** The switch *Write the SKU under the product*
+  prints the SKU from the file name in small white letters under the
+  piece, on every export. The size and position were measured on Sanal's
+  photos. It is off by default. A file name with no SKU gets no label.
+  `RAW PIDRMG116-053 2.webp` (a space before the shot number) also works.
+- **Not done:** filling the big black camera and photographer silhouettes
+  on mirror-polished surfaces (the back of the Ganesha idol). It was tried
+  and dropped. On the 15 raws only 1 of 28 areas it picked was such a
+  reflection; the rest were painted eyes, a navel, the creases between
+  lotus petals and a ring's openings. Lifting darks harder doesn't help
+  either: on average the tool's darks already match Sanal's, the gap is
+  these silhouettes. They are best fixed at the shoot (white card with a
+  lens hole) or touched up by hand. Details: `docs/retouching-research.md`.
+
 ## 0.4.0 — colour stays as shot, dark reflections on the gold lifted (2026-12-07)
 
 The owner's three asks after 0.3.0: better retouching, the deep black camera

@@ -115,6 +115,23 @@ def output_stem(name: str, cfg: dict) -> str:
     return bare if bare and bare != stem else stem + EDITED_SUFFIX
 
 
+_SHOT_SUFFIX = re.compile(r"[ _]\d{1,3}$")
+
+
+def label_sku(name: str, cfg: dict) -> Optional[str]:
+    """The SKU to print under the product, or None. From the parsed name,
+    or from a name like "RAW PIDRMG116-053 2.webp" (shot number after a
+    space) that the strict parser leaves alone. Only text that looks like
+    a Parakkat SKU counts: letters and digits with a hyphen."""
+    parsed = parse_filename(name, cfg)
+    if parsed:
+        return parsed.sku
+    stem = _SHOT_SUFFIX.sub("", output_stem(name, cfg).removesuffix(EDITED_SUFFIX))
+    if re.fullmatch(SKU_REGEX, stem) and "-" in stem and re.search(r"\d", stem):
+        return stem.upper()
+    return None
+
+
 def is_valid(name: str, cfg: dict) -> bool:
     return parse_filename(name, cfg) is not None
 
@@ -147,12 +164,20 @@ GUIDE_HTML = """
 <ul>
   <li><b>Colour: never.</b> Yellow, rose, antique, two-tone, enamel and stones keep
   exactly the shade they were shot in.</li>
+  <li><b>Small black specks on the gold</b> (dust, pits, the camera lens mirrored in
+  a bead) are filled with the gold around them. Granulation, openings and eyes
+  are kept.</li>
   <li><b>Dark reflections on the gold</b> (the studio and camera mirrored in polished
   metal) are softened into a richer gold. Fine lines, engraving, painted eyes,
   the dark outline and deep areas like the inside of a bangle are kept.</li>
   <li><b>The floor reflection</b> under the product is darkened, and the product is
   straightened, centred and sized the same way every time.</li>
 </ul>
+<p><b>SKU under the product (optional).</b> Turn on <i>Write the SKU under the
+product</i> to print it in small white letters below the piece, the way the
+catalogue photos have it. The SKU is read from the file name
+(<code>RAW PGB21-26-091_1.webp</code> &rarr; PGB21-26-091); a photo whose name has
+no SKU gets no label.</p>
 <p>Antique or oxidised pieces, where dark recesses are part of the finish: check
 the first few results, and tell us in <i>Feedback</i> if a finish was lightened.</p>
 

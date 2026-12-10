@@ -200,6 +200,7 @@ class Api:
             "progress": progress, "last_scan": self._last_scan,
             "folders": {k: self.folders[k] for k in CHOOSABLE_FOLDERS},
             "output_location": self.cfg["output_location"], "watch_folder": self.cfg["watch_folder"],
+            "sku_label": self.cfg["sku_label"]["enabled"],
             "update": self._update,
         }
 
@@ -300,6 +301,11 @@ class Api:
         self._reload()
         return self.get_state()
 
+    def set_sku_label(self, on: bool):
+        save_local({"sku_label": {"enabled": bool(on)}})
+        self._reload()
+        return self.get_state()
+
     # --- feedback, help, updates ---
     def submit_feedback(self, message: str, sku: str = None):
         feedback_log.log_feedback(Path(self.folders["logs"]), message=message, related_sku=sku)
@@ -342,6 +348,7 @@ def selftest() -> int:
     import webview  # noqa: F401 -- must be importable in the bundle
 
     cfg = load_config()
+    cfg["sku_label"]["enabled"] = True  # proves the label's font loads inside the bundle
     home = Path(tempfile.mkdtemp(prefix="pie-selftest-"))
     cfg["folders"] = {k: str(home / k) for k in cfg["folders"]}
     cfg["folders"]["job_state_db"] = str(home / "state" / "jobs.sqlite3")

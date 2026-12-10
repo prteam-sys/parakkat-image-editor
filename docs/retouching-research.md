@@ -102,7 +102,59 @@ All of these settings live in `config.retouch.reflection_lift`. `strength` sets 
 - **Added grain.** The lift multiplies the existing grain rather than smoothing it, so nothing looks painted.
 - **A white-background variant for Amazon and Google Shopping.** Amazon requires pure white for the main image, and Google asks for one white or light image. This is worth doing when the store lists on either.
 
+## 6. 0.5.0: tool vs manual (2026-12-10)
+
+Six tool outputs were compared with Sanal's manual edits of the same
+photos. Gaps found:
+- **Small black specks on the metal.** Sanal heals them; the tool left
+  30–106 per photo, he 19–34.
+- **Framing.** Sanal frames slightly bigger (61–66% of the height, vs the
+  tool's 60%) and a little higher (centred 49% down).
+- **SKU label.** Sanal adds the SKU under the product.
+- **House gold.** Sanal moves every piece toward one gold. The owner kept
+  the rule instead: each piece keeps its own colour.
+
+**Speck rule, fitted on Sanal's own edits of 14 raws:**
+- Each candidate dot was labelled healed or kept by comparing his final
+  with the tool's image put through the same downscale (his finals are
+  1024 px; without that correction, blur alone makes small light dots look
+  healed).
+- Darkness relative to the surrounding metal separates them:
+  - healed dots have their darkest point at a median 26% of the
+    surrounding lightness;
+  - kept dots sit at a median 54%: granulation gaps and shading between
+    beads.
+- Dots by an opening (black backdrop close by) are kept.
+- Size limit 2% of the product height; lines are excluded.
+- Result: 91% of the dots the tool heals, Sanal healed too. Bangles:
+  he healed almost nothing, and neither does the tool now (0–2 per photo).
+
+**Tried and dropped: filling broad black reflections.**
+- **The problem.** The camera and photographer mirrored on a polished
+  back (Ganesha idol) are gold-tinted near-black, lightness ~5. Lifting
+  them by brightness would need a ~40x gain, plus its noise, so Sanal
+  paints them out.
+- **What was tried.** A fill from the surrounding lit metal (push-pull
+  interpolation in linear light). It needed several rules: enclosed by
+  metal, away from the backdrop, not near-black, no more dark nearby.
+- **The result.** On the 15 raws it chose 28 areas. Only one was a
+  reflection. The rest:
+  - painted eyes on every idol (their tint overlaps: chroma 0.6–1.5× the
+    lightness, vs 1.2–2.2 for reflections);
+  - the navel;
+  - creases between lotus petals;
+  - a ring's openings.
+- **Verdict.** No colour, size or smoothness rule separated them, so it
+  was dropped. Erasing an eye is worse than leaving a reflection.
+- **What works instead.** Fix at the shoot (section 1), or touch up by
+  hand.
+- **Lifting the darks harder doesn't close the gap either.** The tool's
+  darkest 10% of the metal already matches Sanal's finals on average
+  (L* 37.6 vs 37.2 over 14 photos). The difference is concentrated in
+  those silhouettes.
+
 **Watch on real use:**
 - Antique and oxidised finishes: their recesses are gold-tinted and may get lifted.
 - Rose and red gold: by estimate their hue (about 50–65°) is inside the band. Not yet checked on a real photo.
 - Oxidised silver and white gold: they are neutral, so their reflections are left alone.
+- Small painted-black eyes on a small figure (under 2% of the product's height) could be taken for specks.

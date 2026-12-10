@@ -24,7 +24,8 @@
   },
   "alignment": {
     "method": "contour_bbox",
-    "target_fill_ratio": 0.6,
+    "target_fill_ratio": 0.64,
+    "body_centre_y": 0.49,
     "max_rotation_correction_deg": 8,
     "canvas_size_px": [
       2000,
@@ -53,6 +54,17 @@
       "keep_below_L": 15,
       "near_bright": 0.012,
       "keep_edge": 0.012
+    },
+    "_comment_specks": "speck_heal: small black dots on the metal (dust, pits, the lens mirrored in each bead) are filled from the gold around them. A speck: up to max_size of the product across, at least min_contrast_L darker than its surroundings, its darkest point at most max_core_vs_ring of the ring's lightness, compact (not a line), ring around it at least ring_metal_share metal-coloured and ring_min_L bright, and at most max_backdrop_share black backdrop within ~one speck size (opening edges and holes stay). Fitted on Sanal's edits of 14 raws (2026-12-10): he heals the deep dots, leaves medium-dark texture. fringe: the soft dark edge healed with it (in product heights).",
+    "speck_heal": {
+      "enabled": true,
+      "max_size": 0.02,
+      "min_contrast_L": 20,
+      "max_core_vs_ring": 0.3,
+      "ring_metal_share": 0.7,
+      "ring_min_L": 40,
+      "max_backdrop_share": 0.1,
+      "fringe": 0.0015
     },
     "reflection_fade": {
       "at_floor": 0.75,
@@ -121,6 +133,13 @@
     "github_repo": "prteam-sys/parakkat-image-editor",
     "_note": "The app checks this repo's latest GitHub Release. Releases must be readable without a login (public repo, or a separate public releases repo) for Sanal's app to see them."
   },
+  "sku_label": {
+    "enabled": false,
+    "font_size": 0.0187,
+    "centre_y": 0.903,
+    "colour": [255, 255, 255]
+  },
+  "_comment_sku_label": "sku_label: the SKU (from the file name) printed under the product on every export, as on Sanal's catalogue photos. Off by default; the app's switch turns it on. font_size and centre_y are shares of the photo's height.",
   "output_location": "next_to_originals",
   "watch_folder": true,
   "_comment_output": "output_location: next_to_originals = finished photos saved beside each raw (Sanal's own folders); separate_folder = under folders.output_root, copying the raw's subfolders. watch_folder: pick up new raws automatically while the app is open.",

@@ -212,8 +212,8 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
     cv2.drawContours(piece_mask, pieces, -1, 255, thickness=cv2.FILLED)
 
     # On a glossy floor, frame the BODY and let the reflection hang below it:
-    # Sanal centres the product itself (median centre 0.50, 0.49 over his
-    # first 13 finals), not product-plus-reflection.
+    # Sanal centres the product itself, not product-plus-reflection (centre
+    # 0.49 of the height in his 2026-12-10 edits, 0.49-0.50 in his first 13).
     floor = floor_below_all_pieces(working, pieces)
     body_h = (floor - y) if floor is not None else h
 
@@ -247,7 +247,7 @@ def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
     canvas = np.empty((canvas_h, canvas_w, 3), dtype=np.uint8)
     canvas[:] = bg_fill
     # Body centred; a long reflection may run past the canvas edge, so clip.
-    ox, oy = (canvas_w - new_w) // 2, canvas_h // 2 - round(body_h * scale / 2)
+    ox, oy = (canvas_w - new_w) // 2, round(canvas_h * acfg["body_centre_y"] - body_h * scale / 2)
     sx, sy = max(0, -ox), max(0, -oy)
     cw, ch = min(new_w - sx, canvas_w - max(0, ox)), min(new_h - sy, canvas_h - max(0, oy))
     dst = canvas[max(0, oy):max(0, oy) + ch, max(0, ox):max(0, ox) + cw]

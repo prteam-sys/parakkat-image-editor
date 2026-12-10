@@ -6,10 +6,12 @@ size in config.export_sizes, each into its own subfolder of `dest_dir`
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 from .align import background_color
 
@@ -56,6 +58,29 @@ def export_all(bgr: np.ndarray, stem: str, dest_dir: Path, cfg: dict) -> list[Pa
 
         written.append(out_path)
     return written
+
+
+@lru_cache(maxsize=8)
+def _font(size: int):
+    """Arial or Helvetica, as on Sanal's labels; Pillow's own font if neither
+    is installed."""
+    for name in ("Arial.ttf", "arial.ttf", "Helvetica.ttc", "DejaVuSans.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
+
+
+def add_sku_label(bgr: np.ndarray, text: str, lcfg: dict) -> np.ndarray:
+    """The SKU in small white letters, centred under the product, as on
+    Sanal's catalogue photos (measured 2026-12-10: letters 1.87% of the
+    height, centred 90% down)."""
+    h, w = bgr.shape[:2]
+    img = Image.fromarray(np.ascontiguousarray(bgr[..., ::-1]))
+    ImageDraw.Draw(img).text((w / 2, lcfg["centre_y"] * h), text, font=_font(max(8, round(lcfg["font_size"] * h))),
+                             fill=tuple(lcfg["colour"]), anchor="mm")
+    return np.ascontiguousarray(np.asarray(img)[..., ::-1])
 
 
 def _fit_to_size(bgr: np.ndarray, target_w: int, target_h: int, fill: tuple) -> np.ndarray:

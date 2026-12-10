@@ -208,6 +208,7 @@
           <button class="btn ghost" onclick="openFolder('incoming_raw')">Open</button>
         </div>
         <label class="switch"><input type="checkbox" id="watch" onchange="setWatch(this.checked)"> Start new photos automatically</label>
+        <label class="switch"><input type="checkbox" id="sku-label" onchange="setSkuLabel(this.checked)"> Write the SKU under the product</label>
       </div>
       <div class="card">
         <div class="label"><svg width="16" height="16"><use href="#i-out"/></svg>Finished photos go</div>
@@ -398,6 +399,7 @@ function render(st) {
   $('#out-path').textContent = shortPath(st.folders.output_root); $('#out-path').title = st.folders.output_root;
   $('#cat-path').textContent = shortPath(st.folders.catalogue_masters); $('#cat-path').title = st.folders.catalogue_masters;
   $('#watch').checked = st.watch_folder;
+  $('#sku-label').checked = st.sku_label;
   document.querySelectorAll('.segmented button').forEach((b) => b.classList.toggle('on', b.dataset.where === st.output_location));
   const sep = st.output_location === 'separate_folder';
   $('#separate-row').hidden = !sep;
@@ -549,6 +551,7 @@ async function checkNow() {
 async function chooseFolder(kind) { const before = state && state.folders[kind]; const r = await api().choose_folder(kind); render(r); if (r.folders[kind] !== before) toast('Folder changed'); refresh(); }
 async function openFolder(kind) { await api().open_folder(kind); }
 async function setWhere(where) { render(await api().set_output_location(where)); toast(where === 'separate_folder' ? 'Finished photos go to one folder' : 'Finished photos go next to the originals'); }
+async function setSkuLabel(on) { render(await api().set_sku_label(on)); toast(on ? 'The SKU from the file name goes under each product' : 'No SKU under the product'); }
 async function setWatch(on) { render(await api().set_watch(on)); toast(on ? 'New photos will start by themselves' : 'Automatic start is off'); }
 async function sendFeedback() {
   const msg = $('#fb-text').value.trim(); if (!msg) return;

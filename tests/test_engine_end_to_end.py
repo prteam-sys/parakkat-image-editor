@@ -162,7 +162,7 @@ def test_floor_reflection_is_found_faded_and_not_an_edge_problem():
     a = align.align_and_crop(raw, CFG)
     assert "edge_touch" not in a.notes and a.confidence >= CFG["alignment"]["min_confidence_to_auto_apply"]
     canvas_h = a.image.shape[0]
-    assert abs((a.floor_y - a.body_height / 2) - canvas_h / 2) <= 3, "the body is centred"
+    assert abs((a.floor_y - a.body_height / 2) - canvas_h * CFG["alignment"]["body_centre_y"]) <= 3, "the body is centred"
 
     r = retouch.smooth_reflections(a.image, CFG, a.floor_y, a.body_height)
     assert r.reflection_faded
@@ -284,3 +284,81 @@ def test_read_image_honours_a_colour_profile(tmp_path):
     Image.fromarray(arr).save(tmp_path / "tagged.png", icc_profile=srgb)
     got = read_image(tmp_path / "tagged.png").astype(int)
     assert np.abs(got - arr[..., ::-1]).max() <= 1, "sRGB-tagged photo comes through unchanged"
+
+
+def test_black_specks_are_healed_and_texture_eyes_and_openings_are_kept():
+    """Small deep-black dots on lit gold (dust, pits, the lens mirrored in a
+    bead) are filled with the gold around them. Kept as shot: an engraved
+    line, granulation (medium-dark gaps between beads), a dot at the edge of
+    an opening, and a painted eye too big to be a speck."""
+    gold = np.array([40, 170, 210], np.float32)  # BGR
+    img = np.zeros((900, 900, 3), np.float32)
+    yy, xx = np.mgrid[:900, :900]
+    disc = (yy - 450) ** 2 + (xx - 450) ** 2 < 380 ** 2
+    img[disc] = (gold * (0.8 + 0.2 * (xx / 900.0))[..., None])[disc]
+    specks = [(250, 300), (250, 600), (650, 350), (650, 560)]
+    for y, x in specks:
+        img[(yy - y) ** 2 + (xx - x) ** 2 <= 9] = gold * 0.04  # near-black, gold-tinted
+    line = disc & (np.abs(yy - 450) <= 1) & (np.abs(xx - 450) < 150)
+    img[line] = gold * 0.15
+    gran = disc & (np.abs(yy - 350) < 40) & (np.abs(xx - 450) < 60)
+    gaps = gran & (((yy % 12) - 6) ** 2 + ((xx % 12) - 6) ** 2 <= 5)
+    img[gaps] = gold * 0.45  # granulation: a medium-dark gap between every few beads
+    hole = (yy - 560) ** 2 + (xx - 450) ** 2 < 20 ** 2
+    img[hole] = 0  # an opening to the backdrop ...
+    by_hole = (yy - 560) ** 2 + (xx - 476) ** 2 <= 9
+    img[by_hole] = gold * 0.04  # ... with a dark dot on its rim
+    eye = disc & (((yy - 200) / 12.0) ** 2 + ((xx - 450) / 40.0) ** 2 < 1)
+    img[eye] = 15  # painted black eye
+    img = img.astype(np.uint8)
+
+    product = disc.astype(np.uint8) * 255
+    product[hole] = 0
+    scfg, lcfg = CFG["retouch"]["speck_heal"], CFG["retouch"]["reflection_lift"]
+    out, healed = retouch.heal_specks(img, product, 760, scfg, lcfg)
+    changed = (out != img).any(axis=2)
+    for y, x in specks:
+        spot = (yy - y) ** 2 + (xx - x) ** 2 <= 4
+        ring = ((yy - y) ** 2 + (xx - x) ** 2 > 64) & ((yy - y) ** 2 + (xx - x) ** 2 < 144)
+        s, r = _lab(out[spot]).mean(0), _lab(img[ring]).mean(0)
+        assert s[0] > 0.85 * r[0], f"speck at {(y, x)} filled: L* {s[0]:.1f} vs around {r[0]:.1f}"
+        assert abs(np.degrees(np.arctan2(s[2], s[1]) - np.arctan2(r[2], r[1]))) < 3, "with the gold's own colour"
+    for region, name in ((line, "engraved line"), (gran, "granulation"), (hole | by_hole, "opening and its rim"), (eye, "painted eye")):
+        assert not changed[region].any(), f"{name} must be left as shot"
+    assert cv2.connectedComponents(healed.astype(np.uint8))[0] - 1 == len(specks)
+
+
+def test_label_sku_comes_from_the_file_name():
+    assert naming.label_sku("RAW PGLT68-051_1.webp", CFG) == "PGLT68-051"
+    assert naming.label_sku("RAW PIDRMG116-053 2.webp", CFG) == "PIDRMG116-053"
+    assert naming.label_sku("PGB21-26-091_1.webp", CFG) == "PGB21-26-091"
+    for name in ("IMG_0001.jpg", "x.webp", "RAW Necklace new.png", "ring 2.webp"):
+        assert naming.label_sku(name, CFG) is None, name
+
+
+def test_sku_label_is_written_under_the_product_only_when_switched_on(tmp_path):
+    from pipeline.queue import process_one
+
+    raw = tmp_path / "in" / "RAW PGB27-22-091_1.jpg"
+    raw.parent.mkdir()
+    cv2.imencode(".jpg", make_product_image(rotation_deg=0, shape="idol", background=0))[1].tofile(str(raw))
+    folders = {"catalogue_masters": str(tmp_path / "none"), "incoming_raw": str(raw.parent)}
+
+    def label_zone(cfg):
+        result = process_one(raw, cfg, folders)
+        assert result["status"] == "done", result
+        img = cv2.imread(str(raw.parent / "PGB27-22-091_1.webp"))
+        h, w = img.shape[:2]
+        return result, img[int(0.88 * h):int(0.93 * h), int(0.35 * w):int(0.65 * w)]
+
+    off = json.loads(json.dumps(CFG))
+    result, zone = label_zone(off)
+    assert result["sku_label"] is None and zone.max() < 200
+    on = json.loads(json.dumps(CFG))
+    on["sku_label"]["enabled"] = True
+    result, zone = label_zone(on)
+    assert result["sku_label"] == "PGB27-22-091"
+    white = (zone.min(axis=2) > 230)
+    assert white.sum() > 100, "white letters under the product"
+    cols = np.nonzero(white.any(axis=0))[0]
+    assert abs((cols.min() + cols.max()) / 2 - zone.shape[1] / 2) < 0.03 * zone.shape[1], "centred"

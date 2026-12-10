@@ -18,7 +18,10 @@ Retouch: what the tool changes on the product, and what it must never change.
    exactly: the lift multiplies linear RGB by one factor, which changes
    brightness and nothing else. Only the deepest cores, too dark to carry a
    colour of their own, take the colour of the gold around them.
-3. The floor reflection below the product is darkened the way Sanal does it
+3. Small black specks on the metal (dust, pits, the lens mirrored in a
+   bead) are filled from the gold around them, as Sanal does; texture,
+   openings and eyes are not specks (see find_specks).
+4. The floor reflection below the product is darkened the way Sanal does it
    (about x0.5 right under the product, x0.2 a tenth of its height lower,
    gone by ~0.4 of its height), as a blend toward the backdrop.
 
@@ -43,6 +46,7 @@ class RetouchResult:
     notes: str = ""
     reflection_faded: bool = False
     lifted_share: float = 0.0  # share of the product's pixels the dark-reflection lift brightened
+    specks_healed: int = 0
 
 
 def reflection_fade(t: np.ndarray, fcfg: dict) -> np.ndarray:
@@ -88,6 +92,78 @@ def _L_to_Y(L):
     return np.where(L > 8, f ** 3, L / 903.3)
 
 
+def _disk(r: int) -> np.ndarray:
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
+
+
+def _metal(bgr: np.ndarray, product: np.ndarray, lcfg: dict):
+    """(L*, metal-likeness 0..1) of each pixel's own colour: in the metal hue
+    band and clearly tinted for its lightness. Neutral blacks (holes, beads,
+    black stones, oxidised silver), enamel and the backdrop score 0."""
+    lab = cv2.cvtColor(bgr.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    L, C = lab[..., 0], np.hypot(lab[..., 1], lab[..., 2])
+    hue = np.degrees(np.arctan2(lab[..., 2], lab[..., 1]))
+    h_lo, h_hi = lcfg["metal_hue_deg"]
+    k = lcfg["min_chroma_per_lightness"]
+    metal = (_ramp(hue, h_lo - 5, h_lo + 5) * (1 - _ramp(hue, h_hi - 5, h_hi + 5))
+             * _ramp(C / np.maximum(L, 1e-3), 0.5 * k, k) * (product > 0))
+    return L, metal
+
+
+def find_specks(bgr: np.ndarray, product: np.ndarray, size_px: float, scfg: dict, lcfg: dict) -> np.ndarray:
+    """Mask of small black specks on the metal: dust, pits, and the camera
+    lens mirrored as a black dot in a bead or dome. Sanal heals these (tool
+    vs manual, 2026-12-10: the tool left 30-106 per photo, he 19-34).
+    A speck is a dot no bigger than max_size of the product, compact (not a
+    line: engraving, crevices and eye outlines are lines), sitting inside
+    lit metal, and deep: its darkest point at most max_core_vs_ring of the
+    metal around it. Fitted on Sanal's own edits of 14 raws: he heals the
+    deep dots and leaves the medium-dark ones, which are texture (the gaps
+    in granulation, shading between beads); with these settings 91% of what
+    the tool heals he healed too. Dots by an opening (black backdrop close
+    by) are left: he keeps those, and some are holes."""
+    L, metal = _metal(bgr, product, lcfg)
+    d = max(3, round(scfg["max_size"] * size_px))
+    closed = cv2.morphologyEx(L, cv2.MORPH_CLOSE, _disk(d))
+    cand = ((closed - L) > scfg["min_contrast_L"]) & (product > 0)
+    n, labels, st, _ = cv2.connectedComponentsWithStats(cand.astype(np.uint8), connectivity=8)
+    if n < 2:
+        return np.zeros(L.shape, bool)
+    bw, bh, area = st[:, cv2.CC_STAT_WIDTH], st[:, cv2.CC_STAT_HEIGHT], st[:, cv2.CC_STAT_AREA]
+    ok = ((np.maximum(bw, bh) <= d) & (area >= 2) & (area >= 0.35 * bw * bh)
+          & (np.maximum(bw, bh) <= 2.5 * np.minimum(bw, bh)))
+    ok[0] = False
+
+    # Around each candidate: the ring just outside must be lit metal, and
+    # within ~one speck size there must be (almost) no black backdrop.
+    r, keep = max(2, d // 3), np.zeros(n, bool)
+    for i in np.flatnonzero(ok):
+        x, y, w, h = st[i, :4]
+        sl = (slice(max(0, y - 3 * r), y + h + 3 * r), slice(max(0, x - 3 * r), x + w + 3 * r))
+        comp = (labels[sl] == i).astype(np.uint8)
+        near = (cv2.dilate(comp, _disk(r)) > 0) & (comp == 0)
+        wide = (cv2.dilate(comp, _disk(3 * r)) > 0) & (comp == 0)
+        Ls = L[sl]
+        ring_L = Ls[near].mean()
+        keep[i] = (metal[sl][near].mean() >= scfg["ring_metal_share"] and ring_L >= scfg["ring_min_L"]
+                   and Ls[comp > 0].min() <= scfg["max_core_vs_ring"] * ring_L
+                   and (Ls[wide] < 8).mean() <= scfg["max_backdrop_share"])
+    return keep[labels]
+
+
+def heal_specks(bgr: np.ndarray, product: np.ndarray, size_px: float, scfg: dict, lcfg: dict):
+    """(healed image, healed-pixel mask). Each speck, with its soft dark
+    fringe, is filled from the metal around it, so it takes that gold's
+    own colour and shading."""
+    specks = find_specks(bgr, product, size_px, scfg, lcfg)
+    if not specks.any():
+        return bgr, specks
+    grow = max(1, round(scfg["fringe"] * size_px))
+    m = cv2.dilate(specks.astype(np.uint8), _disk(grow))
+    healed = cv2.inpaint(bgr, m, grow + 2, cv2.INPAINT_TELEA)
+    return healed, m > 0
+
+
 def lift_dark_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, lcfg: dict):
     """Returns (new linear-light RGB, weight 0..1 of how much each pixel took
     of it). Frequency separation in effect: the smooth tone around each
@@ -97,17 +173,7 @@ def lift_dark_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, 
     included. The lift multiplies linear RGB by one factor per pixel, which
     changes brightness and keeps the colour exactly."""
     lin = _to_linear(bgr)
-    lab = cv2.cvtColor(bgr.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
-    L, C = lab[..., 0], np.hypot(lab[..., 1], lab[..., 2])
-    hue = np.degrees(np.arctan2(lab[..., 2], lab[..., 1]))
-
-    # Metal-likeness of each pixel's own colour: in the metal hue band and
-    # clearly tinted for its lightness. Neutral blacks (holes, beads, black
-    # stones, oxidised silver), enamel and the backdrop score 0.
-    h_lo, h_hi = lcfg["metal_hue_deg"]
-    k = lcfg["min_chroma_per_lightness"]
-    metal = (_ramp(hue, h_lo - 5, h_lo + 5) * (1 - _ramp(hue, h_hi - 5, h_hi + 5))
-             * _ramp(C / np.maximum(L, 1e-3), 0.5 * k, k) * (product > 0))
+    L, metal = _metal(bgr, product, lcfg)
     if (metal > 0.5).sum() < 500:
         return lin, np.zeros(L.shape, np.float32)
 
@@ -156,26 +222,33 @@ def smooth_reflections(bgr: np.ndarray, cfg: dict, floor_y: int | None = None,
     out = bgr.astype(np.float32)
     touched = np.zeros(mask.shape, bool)
 
-    # 1. Dark reflections on the metal (body only, never the floor reflection).
-    lcfg = rcfg["reflection_lift"]
-    lifted_share = 0.0
-    if lcfg["strength"] > 0:
-        product = mask.copy()
-        if floor_y is not None:
-            product[floor_y:] = 0
-        x, y, w, h = cv2.boundingRect(product)
-        size = body_height or max(w, h)
-        pad = round(lcfg["keep_edge"] * size) + 4  # so the outline margin sees the backdrop
-        roi = (slice(max(0, y - pad), y + h + pad), slice(max(0, x - pad), x + w + pad))
-        if w and h:
-            new_lin, wt = lift_dark_reflections(bgr[roi], product[roi], size, lcfg)
-            lifted = wt > 0.002
-            if lifted.any():
-                k = wt[lifted][:, None]
-                mixed = _to_linear(bgr[roi])[lifted] * (1 - k) + new_lin[lifted] * k
-                out[roi][lifted] = _to_srgb(mixed)[:, ::-1] * 255.0
-                touched[roi] |= lifted
-                lifted_share = round(float((wt > 0.5).sum()) / max(1, cv2.countNonZero(product)), 3)
+    # 1. On the metal (body only, never the floor reflection): heal small
+    # black specks, then lift dark reflections.
+    lcfg, scfg = rcfg["reflection_lift"], rcfg["speck_heal"]
+    lifted_share, specks = 0.0, 0
+    product = mask.copy()
+    if floor_y is not None:
+        product[floor_y:] = 0
+    x, y, w, h = cv2.boundingRect(product)
+    size = body_height or max(w, h)
+    pad = round(max(lcfg["keep_edge"], scfg["max_size"]) * size) + 4  # so the outline margin sees the backdrop
+    roi = (slice(max(0, y - pad), y + h + pad), slice(max(0, x - pad), x + w + pad))
+    work = bgr[roi]
+    if w and h and scfg["enabled"]:
+        work, healed = heal_specks(work, product[roi], size, scfg, lcfg)
+        if healed.any():
+            out[roi][healed] = work[healed]
+            touched[roi] |= healed
+            specks = cv2.connectedComponents(healed.astype(np.uint8))[0] - 1
+    if w and h and lcfg["strength"] > 0:
+        new_lin, wt = lift_dark_reflections(work, product[roi], size, lcfg)
+        lifted = wt > 0.002
+        if lifted.any():
+            k = wt[lifted][:, None]
+            mixed = _to_linear(work)[lifted] * (1 - k) + new_lin[lifted] * k
+            out[roi][lifted] = _to_srgb(mixed)[:, ::-1] * 255.0
+            touched[roi] |= lifted
+            lifted_share = round(float((wt > 0.5).sum()) / max(1, cv2.countNonZero(product)), 3)
 
     # 2. Darken the floor reflection toward the backdrop.
     faded = floor_y is not None and body_height > 0 and floor_y < bgr.shape[0]
@@ -187,4 +260,5 @@ def smooth_reflections(bgr: np.ndarray, cfg: dict, floor_y: int | None = None,
         touched[floor_y:] = True
 
     result = np.where(touched[..., None], np.clip(np.round(out), 0, 255).astype(np.uint8), bgr)
-    return RetouchResult(image=result, confidence=1.0, reflection_faded=faded, lifted_share=lifted_share)
+    return RetouchResult(image=result, confidence=1.0, reflection_faded=faded, lifted_share=lifted_share,
+                         specks_healed=specks)
