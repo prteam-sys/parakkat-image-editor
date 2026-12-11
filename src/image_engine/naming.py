@@ -186,7 +186,11 @@ black shape on polished gold): open the photo in <i>Recently finished</i>, press
 <i>Fix reflections</i> and click inside each black shape. It is rebuilt in the
 piece's own gold, keeping a soft shadow so it still looks polished. <i>Undo</i>
 takes back the last click; <i>Save</i> updates every size. Openings, the outline
-and shading are left alone even if clicked.</p>
+and shading are left alone even if clicked. Photos where the tool sees likely
+reflections get a <b>◐</b> and a number in <i>Recently finished</i>; in <i>Fix
+reflections</i> those are outlined with a dashed line. Click inside an outline to
+fix it. An outline can be wrong (an opening or a crease): fix only real
+reflections. The tool learns from what you fix and what you leave.</p>
 <p><b>SKU under the product (optional).</b> Turn on <i>Write the SKU under the
 product</i> to print it in small white letters below the piece, the way the
 catalogue photos have it. The SKU is read from the file name

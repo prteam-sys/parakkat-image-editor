@@ -32,7 +32,7 @@ import numpy as np
 from PIL import Image, ImageCms
 
 from app import feedback_log
-from image_engine import align, retouch, export, fidelity, naming
+from image_engine import align, retouch, export, fidelity, naming, touchup
 from pipeline.state import JobStateDB
 
 
@@ -150,6 +150,9 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
                     "reason": f"Doesn't match catalogue photo: {fid.notes}"}
 
     written, label = save_finished(retouch_result.image, path, cfg, folders)
+    # Likely black reflections left on the gold: the photo is flagged so Sanal can fix them with a click.
+    product, size = touchup.product_and_size(retouch_result.image, cfg, align_result.floor_y, align_result.body_height)
+    marks = touchup.find_reflections(retouch_result.image, product, size, cfg["touchup"], cfg["retouch"]["reflection_lift"])
 
     return {
         "status": "done",
@@ -160,6 +163,7 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
         "reflection_faded": retouch_result.reflection_faded,
         "reflections_lifted": retouch_result.lifted_share,
         "specks_healed": retouch_result.specks_healed,
+        "reflections_to_check": len(marks),
         "sku_label": label,
         "fidelity_checked": fid is not None,
         "fidelity": None if fid is None else {"matches": fid.good_matches, "ssim": fid.ssim_on_matched_region,

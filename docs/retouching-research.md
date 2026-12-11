@@ -205,3 +205,77 @@ source (a green scarf tinted the fill; now gold pixels only).
 owner's WhatsApp examples erased Lakshmi's eyes and left pale patches in
 the Ram pendant's drapery. The clicks Sanal makes are logged; enough of
 them could train an automatic version later.
+
+## 8. 0.9.0: finding the big black reflections (2026-12-11)
+
+**The request.** The owner asked for a stronger way to fade the big black
+reflections and retouch them better, with more research.
+
+**What Sanal does (measured on his edits of 13 raws).**
+- Every dark area on the metal was listed and labelled with how much he
+  lightened it (189 areas).
+- He paints out:
+  - near-black shapes on smooth gold (the Ganesha back, L* 6 → +51);
+  - dark crescents along ring bars (+30 to +50).
+- He partly lifts dark crevices on the idols (+11 to +18).
+- He keeps:
+  - eyes;
+  - ring and bangle openings;
+  - most crevices;
+  - the dark sides of the piece.
+- Pixel by pixel he does **not** lift the darks more than the tool overall.
+  The medians per darkness band are within a few L*. The gap is these
+  shapes, as found in 0.6.0.
+
+**What separates them, and what doesn't.**
+- Painted eyes are neutral at the core (C/L 0.4-0.7). Reflections stay
+  gold-tinted (1.35-1.5). This rule is reliable.
+- Ring crescents are as black as the backdrop (L* 0-3), exactly like the
+  openings next to them. No colour, size, outline or texture rule tested
+  here separates them.
+- Best rule set (outlined when the core is dark, still gold-tinted, not
+  mostly backdrop-black, at least 0.6% of the height wide, clear of the
+  outline and ringed by lit gold):
+  - 2 in 5 of its outlines are Sanal's repaints;
+  - it outlines 7 of his 18 repaints;
+  - the wrong ones are mostly bangle cut-outs.
+- A strict variant (core L* >= 3, < 10% neutral) found only the two Ganesha
+  shapes on the 13 raws. On the owner's WhatsApp examples it still took the
+  dark side of Lakshmi's face next to her eye. That is not safe to apply
+  unseen.
+
+**Research (15 searches, a research agent).**
+- **Commercial tools.** No tool automatically fades dark camera reflections
+  on metal while keeping designed darks.
+  - Retouch4me (Dodge & Burn, Clean) is for skin and backdrops.
+  - Orbitvu's AI Retoucher (2026) removes "unwanted reflections" and says
+    complex cases need manual touch-ups.
+  - Photoroom lists "reflection cleanup" with no detail.
+  - Known risk: automatic clean-up turns polished pieces satin.
+- **Material and intrinsic models** (they would tell dark-because-reflected
+  from dark paint):
+  - RGB-X: Adobe research licence, non-commercial; needs a 12 GB GPU.
+  - Careaga & Aksoy: academic use only.
+  - Marigold-IID Appearance: 0.9B parameters, trained on synthetic indoor
+    scenes, no metal examples, use-restricted licence.
+  - None fits the Mac app. A mirror reflecting black looks locally the same
+    as black paint, so they would be weakest exactly here.
+- **Shadow-removal methods** (a smooth gain toward the fill keeps the
+  detail; Shor & Lischinski 2008, Liu & Gleicher 2008). Tried as a
+  gain-and-fill fade: it keeps the reflection's own structure, so it was
+  darker than Sanal's smooth repaints (median 10.0 L* off vs 2.8 for the
+  current fill). Not used.
+- **Biharmonic fill.** Tried with skimage: median 2.7 L* vs 2.8. No better
+  on his repaints. Not used.
+- **Small vision models.** DINOv2-small patch features plus a tiny
+  classifier is the most promising next step once labels exist:
+  - about 85 MB, or about 22 MB int8;
+  - Apache-2.0 licence;
+  - cv2.dnn compatibility unproven.
+
+**Built.** The tool finds and outlines; a person fixes (one click each).
+Every outline is logged with its measurements and whether Sanal fixed it.
+Every fix he makes elsewhere is logged as a miss. Those labels tune how much
+it outlines (calibration.learn.propose_finder). Later they are the training
+set for a real classifier, and for an automatic mode once its precision is
+measured on his own decisions.

@@ -234,17 +234,23 @@ def test_fix_reflections_rewrites_every_size_and_logs_the_click(tmp_path):
     cv2.imwrite(str(raw), cv2.copyMakeBorder(img, 150, 150, 350, 350, cv2.BORDER_CONSTANT, value=0))
     cfg = _json.loads((ROOT / "config" / "settings.default.json").read_text())
     folders = {"catalogue_masters": str(tmp_path / "none"), "incoming_raw": str(raw.parent), "logs": str(tmp_path / "logs")}
-    assert process_one(raw, cfg, folders)["status"] == "done"
+    result = process_one(raw, cfg, folders)
+    assert result["status"] == "done" and result["reflections_to_check"] == 1, "flagged: one likely reflection"
     shop = raw.parent / "PGB27-22-091_1.webp"
     before = cv2.imread(str(shop))
 
     class _DB:
+        checked = []
         def get(self, path):
             return {"status": "done"}
+        def update_result(self, path, **fields):
+            self.checked.append((path, fields))
     api = Api.__new__(Api)
     api.cfg, api.folders, api.db, api._thumbs, api._touch = cfg, folders, _DB(), {}, None
 
-    assert api.touchup_open(str(raw))["ok"]
+    opened = api.touchup_open(str(raw))
+    assert opened["ok"] and len(opened["marks"]) == 1, "the reflection is outlined"
+    assert all(0 <= v <= 1 for pt in opened["marks"][0] for v in pt), "as shares of the view"
     t = api._touch
     canvas = t["stack"][0]
     L = cv2.cvtColor(canvas, cv2.COLOR_BGR2LAB)[..., 0]
@@ -253,10 +259,11 @@ def test_fix_reflections_rewrites_every_size_and_logs_the_click(tmp_path):
     fx, fy = (np.median(xs) - x0) / side, (np.median(ys) - y0) / side  # a click on the cropped view
 
     assert api.touchup_save()["ok"] is False, "nothing to save before a fix"
-    assert api.touchup_click(fx, fy)["fixes"] == 1
-    assert api.touchup_undo()["fixes"] == 0
+    assert api.touchup_click(fx, fy)["marks"] == [], "fixed: its outline goes"
+    assert len(api.touchup_undo()["marks"]) == 1, "undone: back again"
     assert api.touchup_click(fx, fy)["fixes"] == 1
     assert api.touchup_save() == {"ok": True, "fixes": 1}
+    assert _DB.checked == [(str(raw), {"reflections_to_check": 0})], "the photo's flag goes"
 
     after = cv2.imread(str(shop))
     cx, cy = round(np.median(xs) * after.shape[1] / canvas.shape[1]), round(np.median(ys) * after.shape[0] / canvas.shape[0])
@@ -266,3 +273,5 @@ def test_fix_reflections_rewrites_every_size_and_logs_the_click(tmp_path):
         assert (raw.parent / sub / "PGB27-22-091_1.jpg").stat().st_mtime >= shop.stat().st_mtime - 5
     log = [_json.loads(x) for x in (tmp_path / "logs" / "feedback_log.jsonl").read_text().splitlines()]
     assert log[-1]["type"] == "touchup" and [c["result"] for c in log[-1]["clicks"]] == ["fixed", "undo", "fixed"]
+    assert [c.get("marked") for c in log[-1]["clicks"]] == [True, None, True]
+    assert len(log[-1]["marks"]) == 1 and log[-1]["marks"][0]["fixed"] is True and "tint" in log[-1]["marks"][0],         "each outline is logged with its measurements and what Sanal did: data to learn from"

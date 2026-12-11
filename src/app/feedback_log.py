@@ -51,10 +51,13 @@ def log_feedback(logs_dir: Path, *, message: str, related_sku: str | None = None
     _append(logs_dir, entry)
 
 
-def log_touchup(logs_dir: Path, *, file_path: str, clicks: list) -> None:
+def log_touchup(logs_dir: Path, *, file_path: str, clicks: list, marks: list = (), saved: bool = True) -> None:
     """Each reflection fixed by hand: where (as shares of the photo) and
-    whether the tool took it. Labelled examples for a future automatic fix."""
-    _append(logs_dir, {"type": "touchup", "ts": time.time(), "file": file_path, "clicks": clicks})
+    whether the tool took it, and each area the tool outlined as a likely
+    reflection, with its measurements and whether it was fixed. Labelled
+    examples for a future automatic fix."""
+    _append(logs_dir, {"type": "touchup", "ts": time.time(), "file": file_path, "clicks": clicks, "marks": list(marks),
+                       "saved": saved})
 
 
 def log_review(logs_dir: Path, *, file_path: str, verdict: str, tags: list, note: str, version: bool) -> None:

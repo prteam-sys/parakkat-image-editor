@@ -233,10 +233,12 @@ class Api:
         def view(j):
             p = Path(j["path"])
             folder = str(p.parent.relative_to(src)) if p.is_relative_to(src) else str(p.parent)
-            exports = json.loads(j["result_json"])["exports"] if j["result_json"] else []
+            result = json.loads(j["result_json"]) if j["result_json"] else {}
+            exports = result.get("exports", [])
             return {"path": j["path"], "name": p.name, "folder": "" if folder == "." else folder,
                     "status": j["status"], "reason": j["reason"], "finished_at": j["finished_at"],
-                    "finished_name": Path(exports[0]).name if exports else None}
+                    "finished_name": Path(exports[0]).name if exports else None,
+                    "to_check": result.get("reflections_to_check", 0)}
 
         from calibration import learn
 
@@ -275,7 +277,7 @@ class Api:
         result = json.loads(job["result_json"]) if job and job["result_json"] else {}
         return {"before": self.thumb(path, "raw", 900), "after": self.thumb(path, "finished", 900),
                 "name": Path(path).name, "finished_name": (self._file(path, "finished") or Path("")).name,
-                "fidelity": result.get("fidelity")}
+                "fidelity": result.get("fidelity"), "to_check": result.get("reflections_to_check", 0)}
 
     def open_photo(self, path: str, which: str = "finished"):
         f = self._file(path, which)
@@ -310,16 +312,15 @@ class Api:
     def touchup_open(self, path: str):
         """Re-renders the finished photo (before its label) for touch-up."""
         import cv2
-        from image_engine import align, naming, retouch
+        from image_engine import align, naming, retouch, touchup
         job = self.db.get(path)
         img = read_image(Path(path)) if job is not None and job["status"] == "done" else None
         if img is None:
             return {"ok": False, "why": "This photo isn't finished yet."}
         a = align.align_and_crop(img, self.cfg, naming.label_sku(Path(path).name, self.cfg))
         r = retouch.smooth_reflections(a.image, self.cfg, a.floor_y, a.body_height)
-        product = align.subject_mask(r.image, self.cfg)
-        if a.floor_y is not None:
-            product[a.floor_y:] = 0
+        product, size = touchup.product_and_size(r.image, self.cfg, a.floor_y, a.body_height)
+        found = touchup.find_reflections(r.image, product, size, self.cfg["touchup"], self.cfg["retouch"]["reflection_lift"])
         x, y, w, h = cv2.boundingRect(product)
         # Shown cropped square around the piece, so small reflections are easy to hit.
         H, W = product.shape
@@ -327,12 +328,26 @@ class Api:
         x0 = min(max(0, x + w // 2 - side // 2), W - side)
         y0 = min(max(0, y + h // 2 - side // 2), H - side)
         self._touch = {"path": path, "stack": [r.image], "product": product, "crop": (x0, y0, side),
-                       "size": a.body_height or max(w, h), "clicks": []}
-        return {"ok": True, "image": self._touch_view(), "fixes": 0}
+                       "size": size, "clicks": [], "found": found, "marks": [set(range(len(found)))]}
+        return {"ok": True, "image": self._touch_view(), "fixes": 0, "marks": self._touch_marks()}
 
     def _touch_view(self) -> str | None:
         x0, y0, side = self._touch["crop"]
         return _jpeg_url(self._touch["stack"][-1][y0:y0 + side, x0:x0 + side], 1000)
+
+    def _touch_marks(self) -> list:
+        """Outlines of the likely reflections not fixed yet, as shares of the view."""
+        import cv2
+        import numpy as np
+        t = self._touch
+        x0, y0, side = t["crop"]
+        out = []
+        for i in sorted(t["marks"][-1]):
+            m = t["found"][i]["mask"][y0:y0 + side, x0:x0 + side].astype(np.uint8)
+            cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            out += [[[round(float(px) / side, 4), round(float(py) / side, 4)]
+                     for px, py in cv2.approxPolyDP(c, 1.5, True)[:, 0]] for c in cs if len(c) > 2]
+        return out
 
     def touchup_click(self, fx: float, fy: float):
         from image_engine import touchup
@@ -345,19 +360,22 @@ class Api:
         y = min(img.shape[0] - 1, max(0, y0 + round(fy * side)))
         lcfg, tcfg = self.cfg["retouch"]["reflection_lift"], self.cfg["touchup"]
         mask, why = touchup.select_reflection(img, t["product"], t["size"], x, y, tcfg, lcfg)
-        t["clicks"].append({"x": round(fx, 4), "y": round(fy, 4), "result": why or "fixed"})
+        hit = [i for i in t["marks"][-1] if mask is not None and (t["found"][i]["mask"] & mask).sum() > 0.3 * t["found"][i]["mask"].sum()]
+        t["clicks"].append({"x": round(fx, 4), "y": round(fy, 4), "result": why or "fixed", "marked": bool(hit)})
         if mask is None:
-            return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "fixes": len(t["stack"]) - 1}
+            return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks()}
         t["stack"].append(touchup.fill_reflection(img, mask, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"])))
-        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1}
+        t["marks"].append(t["marks"][-1] - set(hit))
+        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks()}
 
     def touchup_undo(self):
         t = self._touch
         if t is None or len(t["stack"]) < 2:
             return {"ok": False, "fixes": 0}
         t["stack"].pop()
+        t["marks"].pop()
         t["clicks"].append({"result": "undo"})
-        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1}
+        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks()}
 
     def touchup_save(self):
         """Rewrites every size of the finished photo with the fixes."""
@@ -365,12 +383,27 @@ class Api:
         if t is None or len(t["stack"]) < 2:
             return {"ok": False, "why": "Nothing fixed yet."}
         save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
-        feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"])
+        x0, y0, side = t["crop"]
+        marks = [{"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4),
+                  "fixed": i not in t["marks"][-1], **f["features"]} for i, f in enumerate(t["found"])]
+        feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"], marks=marks)
         self._thumbs.clear()
-        fixes, self._touch = len(t["stack"]) - 1, None
-        return {"ok": True, "fixes": fixes}
+        t["logged"] = True
+        self.touchup_close()
+        return {"ok": True, "fixes": len(t["stack"]) - 1}
 
     def touchup_close(self):
+        """Closing the fix view counts as checked: the photo's flag goes. Closed
+        without saving, its outlines were looked at and left: logged as such."""
+        t = self._touch
+        if t is not None:
+            self.db.update_result(t["path"], reflections_to_check=0)
+            if not t.get("logged") and t["found"]:
+                x0, y0, side = t["crop"]
+                marks = [{"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4), "fixed": False,
+                          **f["features"]} for f in t["found"]]
+                feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"],
+                                         marks=marks, saved=False)
         self._touch = None
         return {"ok": True}
 
@@ -436,9 +469,12 @@ class Api:
         undone = {r["of"] for r in rows if r["type"] == "undo"}
         return next((r for r in reversed(rows) if r["type"] == "apply" and r["ts"] not in undone), None)
 
+    def _touchups(self) -> list[dict]:
+        return [e for e in feedback_log.read_recent(Path(self.folders["logs"]), 5000) if e.get("type") == "touchup"]
+
     def learning_summary(self):
         from calibration import learn
-        s = learn.summary(learn.all_reviews(Path(self.folders["reviews"])), self.cfg)
+        s = learn.summary(learn.all_reviews(Path(self.folders["reviews"])), self.cfg, self._touchups())
         rows, _ = self._history()
         undone = {r["of"] for r in rows if r["type"] == "undo"}
         s["changes"] = [{"what": r["what"], "ts": r["ts"], "undone": r["ts"] in undone}
@@ -449,8 +485,8 @@ class Api:
     def learning_apply(self, proposal_id: str):
         """Uses one proposed change (settings.local.json, on this Mac)."""
         from calibration import learn
-        p = next((p for p in learn.propose(learn.all_reviews(Path(self.folders["reviews"])), self.cfg)
-                  if p["id"] == proposal_id), None)
+        props = learn.summary(learn.all_reviews(Path(self.folders["reviews"])), self.cfg, self._touchups())["proposals"]
+        p = next((p for p in props if p["id"] == proposal_id), None)
         if p is None:
             return {"ok": False, "why": "That change isn't suggested any more."}
         had, old = _local_swap(p["path"], p["value"])
@@ -595,11 +631,12 @@ def selftest() -> int:
     from image_engine import touchup
     disc = np.zeros((400, 400, 3), np.uint8)
     cv2.circle(disc, (200, 200), 170, (40, 170, 215), -1)
-    disc[150:250, 185:215] = (5, 16, 20)  # near-black, gold-tinted
+    disc[150:250, 185:215] = (2, 13, 18)  # near-black, gold-tinted (C/L 1.3, as on the raws)
     prod = (disc.max(axis=2) > 0).astype(np.uint8) * 255
     tc, lc = cfg["touchup"], cfg["retouch"]["reflection_lift"]
     m, _ = touchup.select_reflection(disc, prod, 340, 200, 200, tc, lc)
-    fixed = m is not None and touchup.fill_reflection(disc, m, prod, 340, tc, lc)[200, 200].mean() > 60
+    fixed = (m is not None and touchup.fill_reflection(disc, m, prod, 340, tc, lc)[200, 200].mean() > 60
+             and len(touchup.find_reflections(disc, prod, 340, tc, lc)) == 1)
     # Reviews: a review and "his version" (the finished photo itself) are kept and measured.
     from calibration import learn
     root, finished = Path(folders["reviews"]), shoot / "SELF-1.5_1.webp"

@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.9.0 — the tool finds the black reflections for you (2026-12-11)
+
+The owner asked for a stronger way to fade and retouch the big black camera
+reflections, with more research.
+
+- **Likely reflections are flagged and outlined.** Every finished photo is
+  checked for big black reflections still on the gold. A photo with any gets
+  a **◐ 2**-style mark in *Recently finished*. The *Fix reflections* button
+  says how many were found ("Fix reflections (2 found)"). In the fix view,
+  each one has a dashed outline: one click inside fixes it, exactly as
+  before. Outlines go as they are fixed and come back with *Undo*. Closing
+  the view clears the photo's mark.
+- **Never fixed on their own.** Measured on Sanal's edits of 14 raws at
+  today's framing:
+  - 2 in 5 outlines are areas he painted out. Both big Ganesha-back shapes
+    are outlined, plus crescents on ring bars.
+  - The rest are areas he kept: bangle cut-outs, dark crevices, a
+    ring opening.
+  - 7 of his 18 repaints are outlined. A more eager setting outlines 11, but
+    flags 12 of 14 photos.
+  - An earlier strict rule (2 found, nothing wrong on those 14) still picked
+    the dark side of Lakshmi's face, next to her eye, on the owner's
+    WhatsApp examples.
+  - So a person decides.
+- **It learns how much to outline.** Each outline is logged with its
+  measurements and whether Sanal fixed it. Each fix he makes outside an
+  outline is logged as a miss.
+  - Once 5 photos are in, *Reviews & learning* suggests outlining more (he
+    keeps finding ones it missed, and its outlines are mostly right) or
+    fewer (he leaves most alone). `touchup.find.dark_below` moves by 0.05
+    within 0.40-0.75. *Use this* and *Undo* work as for the other changes.
+  - The tab shows "X of Y outlines you fixed, Z reflections you found
+    yourself".
+- **Fill: researched, kept as is.** Against Sanal's 15 hand repaints, the
+  current fill is a median 2.8 L* from his result. Two research ideas did
+  not beat it:
+  - a smoother (biharmonic) fill: 2.7, no better;
+  - a gain-and-fill fade that keeps the reflection's detail: 10.0, darker
+    than his, because he paints reflections out smoothly.
+- **Research (docs/retouching-research.md §8).** No commercial or open tool
+  automatically fades dark camera reflections on polished metal while
+  keeping designed darks; the vendors say complex cases need a person. AI
+  material models are either non-commercial (RGB-X, Careaga & Aksoy) or
+  heavy, untested on metal and restricted in use (Marigold, 0.9B). None
+  fits the Mac app.
+- Checking a photo for reflections adds about 0.2 s, or up to 0.7 s when it
+  finds several.
+
 ## 0.8.0 — reviews: Sanal teaches the tool (2026-12-11)
 
 The owner asked for an internal review option: Sanal reviews the tool's

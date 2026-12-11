@@ -225,7 +225,53 @@ def propose(reviews: list[dict], cfg: dict) -> list[dict]:
     return out
 
 
-def summary(reviews: list[dict], cfg: dict) -> dict:
+def finder_counts(touchups: list[dict], cfg: dict) -> dict:
+    """From the Fix reflections log (latest `recent` photos with outlines or
+    hand fixes): outlines shown, outlines Sanal fixed, reflections he fixed
+    that the tool hadn't outlined."""
+    rows = [t for t in touchups if t.get("type") == "touchup"
+            and (t.get("marks") or any(c.get("result") == "fixed" for c in t.get("clicks", [])))]
+    rows = rows[-cfg["learning"]["recent"]:]
+    shown = sum(len(t.get("marks", [])) for t in rows)
+    fixed = sum(m.get("fixed", False) for t in rows for m in t.get("marks", []))
+    missed = 0
+    for t in rows:
+        kept = []  # fixes still in place after any Undo: was each on an outline?
+        for c in t.get("clicks", []):
+            if c.get("result") == "fixed":
+                kept.append(bool(c.get("marked")))
+            elif c.get("result") == "undo" and kept:
+                kept.pop()
+        missed += t.get("saved", True) * kept.count(False)
+    return {"photos": len(rows), "shown": shown, "fixed": fixed, "missed": missed}
+
+
+def propose_finder(touchups: list[dict], cfg: dict) -> list[dict]:
+    """Outline more when Sanal keeps finding reflections the tool missed and
+    the outlines it shows are mostly right; outline fewer when he leaves most
+    of them alone."""
+    fl, c = cfg["learning"]["finder"], finder_counts(touchups, cfg)
+    if c["photos"] < fl["min_photos"]:
+        return []
+    cur = cfg["touchup"]["find"]["dark_below"]
+    right = c["fixed"] / c["shown"] if c["shown"] else 0.0
+    if c["missed"] > c["fixed"] and (right >= 0.5 or not c["shown"]):
+        new, what = cur + fl["step"], "Reflections: outline more of the dark areas as likely reflections"
+    elif c["shown"] >= 2 * fl["min_photos"] and right < 0.25:
+        new, what = cur - fl["step"], "Reflections: outline fewer areas, only the darkest"
+    else:
+        return []
+    lo, hi = fl["range"]
+    new = round(min(hi, max(lo, new)), 2)
+    if abs(new - cur) < 1e-9:
+        return []
+    return [{"id": "finder:all", "knob": "finder", "kind": None, "path": ["touchup", "find", "dark_below"],
+             "current": cur, "value": new, "what": f"{what} ({cur:.2f} → {new:.2f})",
+             "evidence": f"From {c['photos']} photos: {c['fixed']} of the {c['shown']} outlines you fixed, "
+                         f"{c['missed']} reflections you found yourself."}]
+
+
+def summary(reviews: list[dict], cfg: dict, touchups: list[dict] = ()) -> dict:
     done = [r for r in reviews if r.get("verdict")]
     by_version: dict = {}
     for r in done:
@@ -245,7 +291,8 @@ def summary(reviews: list[dict], cfg: dict) -> dict:
         "by_version": [{"version": k, **v} for k, v in sorted(by_version.items(), key=lambda kv: _vkey(kv[0]))],
         "tags": [{"tag": TAGS[t], "count": n} for t, n in sorted(tags.items(), key=lambda kv: -kv[1])],
         "progress": [{"kind": k, "reviews": n, "needed": need} for k, n in progress],
-        "proposals": propose(done, cfg),
+        "proposals": propose(done, cfg) + propose_finder(list(touchups), cfg),
+        "finder": finder_counts(list(touchups), cfg),
     }
 
 

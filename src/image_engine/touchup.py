@@ -17,6 +17,12 @@ points; the tool does the rest:
    surrounding lit metal implies (a membrane fill in linear light, so the
    gold is this piece's own), with the metal's own fine grain, blended in
    over a soft edge. That is what Sanal paints in by hand.
+3. find_reflections: the likely ones, outlined for the person so they don't
+   have to hunt (0.9.0). Measured on Sanal's edits of 14 raws: 2 in 5 of
+   its outlines are areas he painted out (both big Ganesha-back shapes
+   among them), the rest mostly bangle cut-outs and crevices he kept. That
+   is why it outlines and never fixes on its own. What the person fixes and
+   leaves is logged, and calibration.learn tunes how much it outlines.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .align import subject_mask
 from .retouch import _disk, _local_mean, _metal, _to_linear, _to_srgb
 
 
@@ -183,3 +190,77 @@ def fill_reflection(bgr: np.ndarray, mask: np.ndarray, product: np.ndarray, size
     out = bgr.copy()
     out[roi] = (_to_srgb(out_lin)[..., ::-1] * 255 + 0.5).astype(np.uint8)
     return out
+
+
+def find_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, tcfg: dict, lcfg: dict) -> list[dict]:
+    """Likely black reflections, to be shown for a person to fix with one
+    press: dark islands sitting inside lit gold. Not applied on their own
+    (see the module note: nothing in one photo tells them from eyes or
+    openings for sure). Each: {"mask", "x", "y"} where mask is exactly what
+    a click at (x, y) would fix; features are logged with what the person
+    did, to learn from.
+
+    Fitted on Sanal's repaints (2026-12-11, 13 raws): the areas he paints
+    out are dark (core L* <= max_core_L), still gold-tinted at the core
+    (C/L >= min_tint: painted eyes are neutral), not mostly backdrop-black
+    (max_neutral: openings), wide enough (min_width: creases and engraving
+    are thin), clear of the outline (max_outline) and ringed by lit gold
+    (min_lit_ring)."""
+    fc = tcfg["find"]
+    if not product.any():
+        return []
+    # Measured around the piece only (most of the frame is backdrop).
+    bx, by, bw, bh = cv2.boundingRect(product)
+    pad = round(0.03 * size_px) + 4
+    oy, ox = max(0, by - pad), max(0, bx - pad)
+    box = (slice(oy, by + bh + pad), slice(ox, bx + bw + pad))
+    lab = cv2.cvtColor(bgr[box].astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    L, C = lab[..., 0], np.hypot(lab[..., 1], lab[..., 2])
+    _, metal = _metal(bgr[box], product[box], lcfg)
+    if (metal > 0.5).sum() < 500:
+        return []
+    ins = inside_silhouette(product[box])
+    lit = float(np.percentile(L[metal > 0.5], 85))
+    base = _local_mean(L, (ins & (product[box] > 0)).astype(np.float32), lcfg["tone_blur"] * size_px)
+    dark = (ins & (base < fc["dark_below"] * lit)).astype(np.uint8)
+    dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, _disk(max(1, round(0.003 * size_px))))
+    n, labels, st, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    dist_out = cv2.distanceTransform(ins.astype(np.uint8), cv2.DIST_L2, 5)
+    rr, er = max(2, round(0.02 * size_px)), max(1, round(0.004 * size_px))
+    found, taken = [], np.zeros(product.shape, bool)
+    for i in np.argsort(-st[:, cv2.CC_STAT_AREA]):
+        if i == 0 or st[i, cv2.CC_STAT_AREA] < (fc["min_size"] * size_px) ** 2:
+            continue
+        x, y, w, h = st[i, :4]
+        sl = (slice(max(0, y - rr), y + h + rr), slice(max(0, x - rr), x + w + rr))
+        reg = labels[sl] == i
+        ring = (cv2.dilate(reg.astype(np.uint8), _disk(rr)) > 0) & ~reg
+        core = cv2.erode(reg.astype(np.uint8), _disk(er)) > 0
+        if core.sum() < 20:
+            core = reg
+        Ls, Cs = L[sl], C[sl]
+        f = {"width": cv2.distanceTransform(reg.astype(np.uint8), cv2.DIST_L2, 5).max() / size_px,
+             "core_L": np.median(Ls[core]), "tint": np.median(Cs[core] / np.maximum(Ls[core], 1)),
+             "neutral": ((Ls[reg] < 4) & (Cs[reg] < 3)).mean(), "outline": (dist_out[sl][ring] < 0.006 * size_px).mean(),
+             "lit_ring": ((metal[sl][ring] > 0.5) & (Ls[ring] > 0.6 * lit)).mean()}
+        if not (f["width"] >= fc["min_width"] and f["core_L"] <= fc["max_core_L"] and f["tint"] >= fc["min_tint"]
+                and f["neutral"] < fc["max_neutral"] and f["outline"] <= fc["max_outline"]
+                and f["lit_ring"] >= fc["min_lit_ring"]):
+            continue
+        sy, sx = np.unravel_index(np.argmin(np.where(reg, base[sl], np.inf)), reg.shape)
+        sx, sy = int(sx + sl[1].start + ox), int(sy + sl[0].start + oy)
+        mask, _ = select_reflection(bgr, product, size_px, sx, sy, tcfg, lcfg)
+        if mask is None or (mask & taken).sum() > 0.3 * mask.sum():
+            continue
+        taken |= mask
+        found.append({"mask": mask, "x": sx, "y": sy, "features": {k: round(float(v), 3) for k, v in f.items()}})
+    return found
+
+
+def product_and_size(image: np.ndarray, cfg: dict, floor_y: int | None, body_height: int) -> tuple[np.ndarray, float]:
+    """The product (above the floor line) and its size, as the fix works on them."""
+    product = subject_mask(image, cfg)
+    if floor_y is not None:
+        product[floor_y:] = 0
+    x, y, w, h = cv2.boundingRect(product)
+    return product, float(body_height or max(w, h))

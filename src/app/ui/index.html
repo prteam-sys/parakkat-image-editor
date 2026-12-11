@@ -140,7 +140,9 @@
   .compare img, .compare .ph { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
   .compare figcaption { padding: 9px 13px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
   .compare figcaption b { color: var(--text); font-weight: 600; }
-  .touch-fig { margin: 0 auto; width: min(760px, 100%); background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .touch-fig { position: relative; margin: 0 auto; width: min(760px, 100%); background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .touch-fig svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .touch-fig polygon { fill: rgba(255, 0, 200, .12); stroke: #ff3ccf; stroke-width: 3; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
   .touch-fig img { display: block; width: 100%; aspect-ratio: 1; cursor: crosshair; }
   .touch-fig.busy img { cursor: progress; opacity: .8; }
   .touch-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
@@ -157,6 +159,7 @@
   .tile .cap .mark { float: right; margin-left: 6px; }
   .mark.good { color: var(--ok); }
   .mark.work { color: var(--warn); }
+  .mark.refl { color: #ff6ad5; font-size: 11px; }
   .change { display: flex; gap: 14px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .change:last-child { border-bottom: 0; }
   .change .what { flex: 1; }
@@ -320,6 +323,8 @@
         <div id="lr-tags"></div>
         <h3 style="margin-top:18px">Good as they were, by version</h3>
         <div id="lr-versions-list"></div>
+        <h3 style="margin-top:18px">Black reflections the tool outlined</h3>
+        <p class="muted" id="lr-finder" style="margin:0"></p>
       </div>
     </div>
     <div class="cols" style="grid-template-columns: 1.4fr 1fr">
@@ -416,8 +421,9 @@
     </div>
     <div id="touch" hidden>
       <p class="muted" style="margin:0 2px 10px">Click inside each black camera reflection on the gold. Each click fixes one;
-        <b>Undo</b> takes back the last. Nothing changes on disk until you press <b>Save</b>.</p>
-      <figure class="touch-fig"><img id="touch-img" alt="The finished photo: click a reflection" onclick="touchClick(event)"></figure>
+        <b>Undo</b> takes back the last. Nothing changes on disk until you press <b>Save</b>.
+        Dashed outlines show where the tool thinks a reflection is: you decide, it may also outline an opening or a crease.</p>
+      <figure class="touch-fig"><img id="touch-img" alt="The finished photo: click a reflection" onclick="touchClick(event)"><svg id="touch-marks" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></figure>
       <div class="touch-bar">
         <span id="touch-msg" class="muted"></span><div class="spacer"></div>
         <button class="btn" id="touch-undo" onclick="touchUndo()">Undo</button>
@@ -572,13 +578,14 @@ function renderJobs(j) {
     g.replaceChildren(h('div', { class: 'empty', style: 'grid-column:1/-1' }, icon('i-image', 40), 'Finished photos will appear here'));
   } else {
     g.replaceChildren(...j.recent.map((job) => {
-      const key = job.path + '|' + job.finished_at + '|' + job.review;
+      const key = job.path + '|' + job.finished_at + '|' + job.review + '|' + job.to_check;
       if (!tiles.has(key)) {
         const ph = h('div', { class: 'ph' });
         const mark = job.review === 'good' ? h('span', { class: 'mark good', title: 'You marked it good' }, '✓')
           : job.review ? h('span', { class: 'mark work', title: 'You reviewed it' }, '✎') : null;
+        const refl = job.to_check ? h('span', { class: 'mark refl', title: `${job.to_check} likely black reflection${job.to_check > 1 ? 's' : ''} to check: open it and press Fix reflections` }, `◐ ${job.to_check}`) : null;
         const tile = h('button', { class: 'tile', title: job.path, onclick: () => openCompare(job.path) },
-          ph, h('div', { class: 'cap' }, mark, job.finished_name || job.name));
+          ph, h('div', { class: 'cap' }, mark, refl, job.finished_name || job.name));
         api().thumb(job.path, 'finished', 260).then((src) => { if (src) ph.replaceWith(h('img', { src, alt: job.finished_name || job.name })); });
         tiles.set(key, tile);
       }
@@ -628,6 +635,7 @@ async function openCompare(path) {
   if (r.before) $('#cmp-before').replaceWith(h('img', { src: r.before, id: 'cmp-before', alt: 'Before' }));
   if (r.after) $('#cmp-after').replaceWith(h('img', { src: r.after, id: 'cmp-after', alt: 'After' }));
   $('#cmp-after-name').textContent = r.finished_name;
+  $('#cmp-fix').textContent = r.to_check ? `Fix reflections (${r.to_check} found)` : 'Fix reflections';
   $('#cmp-check').textContent = r.fidelity
     ? `Double-checked against the catalogue photo: same product, ${Math.round(r.fidelity.coverage * 100)}% of it covered.`
     : 'No catalogue photo of this shot to double-check against.';
@@ -714,6 +722,10 @@ function renderLearning(s) {
     h('span', {}, 'Version ' + v.version), h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${100 * v.good / v.total}%` })),
     h('span', { class: 'n' }, `${v.good}/${v.total}`)))
     : [h('p', { class: 'muted' }, 'No reviews yet.')]));
+  const f = s.finder;
+  $('#lr-finder').textContent = f && f.photos
+    ? `${f.fixed} of ${f.shown} outlines you fixed · ${f.missed} reflections you found yourself · ${f.photos} photos`
+    : 'Nothing yet: open a photo marked ◐ and press Fix reflections.';
   $('#lr-changes').replaceChildren(...(s.changes.length ? s.changes.map((c) => h('div', { class: 'change' },
     h('div', { class: 'what' }, h('b', {}, c.what), h('span', {}, new Date(c.ts * 1000).toLocaleString() + (c.undone ? ' · undone' : '')))))
     : [h('p', { class: 'muted' }, 'No changes yet.')]));
@@ -735,15 +747,26 @@ function setTouchMode(on) {
   $('#touch').hidden = !on; $('.compare').hidden = on; $('#cmp-check').hidden = on; $('#review').hidden = on;
   for (const id of ['#cmp-fix', '#cmp-open', '#cmp-show']) $(id).hidden = on;
 }
+let touchMarks = 0;
+function drawMarks(marks) {
+  if (!marks) return;
+  touchMarks = marks.length;
+  $('#touch-marks').replaceChildren(...marks.map((pts) => {
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    p.setAttribute('points', pts.map((q) => q.join(',')).join(' '));
+    return p;
+  }));
+}
 function touchState(n, msg) {
   $('#touch-undo').disabled = !n; $('#touch-save').disabled = !n;
-  $('#touch-msg').textContent = msg ?? (n ? `${n} fixed. Click the next one, or Save.` : 'Click inside a black reflection.');
+  const hint = touchMarks ? ` ${touchMarks} outlined: click inside one to fix it.` : '';
+  $('#touch-msg').textContent = msg ?? ((n ? `${n} fixed. Click the next one, or Save.` : 'Click inside a black reflection.') + hint);
 }
 async function startTouch(path) {
-  setTouchMode(true); $('#touch-img').removeAttribute('src'); touchState(0, 'Getting the photo ready…');
+  setTouchMode(true); $('#touch-img').removeAttribute('src'); drawMarks([]); touchState(0, 'Getting the photo ready…');
   const r = await api().touchup_open(path);
   if (!r.ok) return touchState(0, r.why);
-  $('#touch-img').src = r.image; touchState(0);
+  $('#touch-img').src = r.image; drawMarks(r.marks); touchState(0);
 }
 async function touchClick(e) {
   const img = e.currentTarget;
@@ -753,10 +776,10 @@ async function touchClick(e) {
   try {
     const r = await api().touchup_click((e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height);
     if (r.image) img.src = r.image;
-    touchState(r.fixes, r.ok ? undefined : r.why);
+    drawMarks(r.marks); touchState(r.fixes, r.ok ? undefined : r.why);
   } finally { touchBusy = false; img.parentElement.classList.remove('busy'); }
 }
-async function touchUndo() { const r = await api().touchup_undo(); if (r.image) $('#touch-img').src = r.image; touchState(r.fixes); }
+async function touchUndo() { const r = await api().touchup_undo(); if (r.image) $('#touch-img').src = r.image; drawMarks(r.marks); touchState(r.fixes); }
 async function touchSave() {
   $('#touch-save').disabled = true; $('#touch-msg').textContent = 'Saving every size…';
   const r = await api().touchup_save();
@@ -764,7 +787,7 @@ async function touchSave() {
   toast(`Saved: ${r.fixes} reflection${r.fixes > 1 ? 's' : ''} fixed, in every size`);
   openCompare(cmpPath); refresh();
 }
-function touchCancel() { api().touchup_close(); setTouchMode(false); }
+function touchCancel() { api().touchup_close(); setTouchMode(false); refresh(); }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 
 // ---------------- actions ----------------

@@ -422,3 +422,16 @@ def test_one_click_fixes_a_black_reflection_in_the_pieces_own_gold():
 
     assert touchup.select_reflection(img, product, size, 600, 450, tcfg, lcfg) == (None, "opening")
     assert touchup.select_reflection(img, product, size, 600, 300, tcfg, lcfg) == (None, "not_dark")
+
+
+def test_likely_reflections_are_outlined_but_not_eyes_openings_or_creases():
+    from image_engine import touchup
+    img, product, refl, green, hole, gold = _gold_with_reflection()
+    img[560:600, 360:400] = (22, 22, 24)  # a painted dark eye: neutral, not gold-tinted
+    img[300:470, 480:483] = (8, 30, 40)  # a crease: dark gold, but a thin line
+    tcfg, lcfg = CFG["touchup"], CFG["retouch"]["reflection_lift"]
+    found = touchup.find_reflections(img, product, 760, tcfg, lcfg)
+    assert len(found) == 1 and found[0]["mask"][refl].mean() > 0.97, "the reflection, whole, and nothing else"
+    assert set(found[0]["features"]) == {"width", "core_L", "tint", "neutral", "outline", "lit_ring"}
+    m = found[0]["mask"]
+    assert touchup.select_reflection(img, product, 760, found[0]["x"], found[0]["y"], tcfg, lcfg)[0].sum() == m.sum(),         "the outline is exactly what a click there fixes"

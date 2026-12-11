@@ -7,6 +7,7 @@ that makes "batch of any size, unattended" actually safe.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -109,6 +110,13 @@ class JobStateDB:
                 "UPDATE jobs SET status='done', sku=?, result_json=?, finished_at=? WHERE path=?",
                 (sku, result_json, time.time(), path),
             )
+
+    def update_result(self, path: str, **fields) -> None:
+        """Changes fields of a finished photo's result (e.g. its reflections were checked)."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT result_json FROM jobs WHERE path=?", (path,)).fetchone()
+            if row and row[0]:
+                conn.execute("UPDATE jobs SET result_json=? WHERE path=?", (json.dumps({**json.loads(row[0]), **fields}), path))
 
     def mark_exception(self, path: str, sku: str | None, reason: str) -> None:
         with self._connect() as conn:

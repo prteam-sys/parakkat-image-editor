@@ -184,6 +184,16 @@ photo of the same shot, named as he already names them
 (`PGB27-22-091.jpg`, or the design code `PGB27.jpg`) counts as shot 1. See
 `src/image_engine/naming.py`'s `GUIDE_HTML` for the full in-app text.
 
+## Black reflections (0.9.0)
+
+Big black camera reflections on polished gold are found, not fixed, by the
+tool (`touchup.find_reflections`, settings `touchup.find`). A photo with
+likely ones gets a ◐ mark; in *Fix reflections* they are outlined and one
+click fixes each. On Sanal's own edits, 2 in 5 outlines were areas he painted
+out and the rest were designed darks (cut-outs, crevices), so a person
+decides. His fixes and the outlines he leaves are logged, and *Reviews &
+learning* tunes how much the tool outlines (`touchup.find.dark_below`).
+
 ## Modifying this safely
 
 - Tuning a threshold or size? Edit `config/settings.default.json` (or put
