@@ -120,7 +120,7 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
     if bgr is None:
         return {"status": "exception", "sku": sku, "reason": "Couldn't open the image file"}
 
-    align_result = align.align_and_crop(bgr, cfg)
+    align_result = align.align_and_crop(bgr, cfg, naming.label_sku(path.name, cfg))
     if align_result.confidence < cfg["alignment"]["min_confidence_to_auto_apply"]:
         return {
             "status": "exception", "sku": sku,

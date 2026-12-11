@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.0 — each kind of piece framed like Sanal frames it (2026-12-11)
+
+Sanal doesn't size every piece the same. Measured with the tool's own
+detection on his live store photos: rings 0.50 of the height (25 photos),
+earrings 0.52 (20), idols 0.59 (20, plus 9 from the test set), necklaces
+0.77, sitting higher at 0.43 (20), bangles 0.65 (20). Until now the tool
+framed everything at 0.64.
+
+- **Framing by kind** (`alignment.by_kind`): the SKU in the file name picks
+  the kind (idols `PID…`; rings `PSR`, `PGR`, `PSGR`, `PGGR`, `PMSR`,
+  `PMRNNR`, `PER`; earrings `P…ST`; necklaces `P…NS/NL/NM`). No SKU or
+  another kind keeps 0.64, which fits bangles. Checked against 106 store
+  SKUs and their product types: no mistakes. `PSRST` (earrings) is not
+  read as `PSR` (ring).
+- The batch and *Fix reflections* use the same framing, so a touched-up
+  photo is never re-sized.
+- **Result on the 13 test photos:** the median gap to Sanal's framing went
+  from 0.051 to 0.024 (worst from 0.156 to 0.100).
+
 ## 0.6.0 — one-click fix for big black camera reflections (2026-12-10)
 
 The owner asked for a real fix for the big black camera and photographer

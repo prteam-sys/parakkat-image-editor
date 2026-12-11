@@ -171,7 +171,9 @@ GUIDE_HTML = """
   metal) are softened into a richer gold. Fine lines, engraving, painted eyes,
   the dark outline and deep areas like the inside of a bangle are kept.</li>
   <li><b>The floor reflection</b> under the product is darkened, and the product is
-  straightened, centred and sized the same way every time.</li>
+  straightened, centred and sized the same way every time. The size follows the
+  kind of piece in the SKU, as on your store photos: rings and earrings smaller,
+  idols a little smaller, necklaces bigger and higher.</li>
 </ul>
 <p><b>Big black camera reflections</b> (the camera or the photographer mirrored as a
 black shape on polished gold): open the photo in <i>Recently finished</i>, press

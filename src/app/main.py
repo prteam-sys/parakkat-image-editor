@@ -285,12 +285,12 @@ class Api:
     def touchup_open(self, path: str):
         """Re-renders the finished photo (before its label) for touch-up."""
         import cv2
-        from image_engine import align, retouch
+        from image_engine import align, naming, retouch
         job = self.db.get(path)
         img = read_image(Path(path)) if job is not None and job["status"] == "done" else None
         if img is None:
             return {"ok": False, "why": "This photo isn't finished yet."}
-        a = align.align_and_crop(img, self.cfg)
+        a = align.align_and_crop(img, self.cfg, naming.label_sku(Path(path).name, self.cfg))
         r = retouch.smooth_reflections(a.image, self.cfg, a.floor_y, a.body_height)
         product = align.subject_mask(r.image, self.cfg)
         if a.floor_y is not None:

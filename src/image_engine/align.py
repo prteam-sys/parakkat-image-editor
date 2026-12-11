@@ -20,6 +20,7 @@ largest -- the largest-only version silently dropped one earring of a pair.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import cv2
@@ -151,8 +152,19 @@ def floor_below_all_pieces(bgr: np.ndarray, pieces: list) -> int | None:
     return max(floors) if found else None
 
 
-def align_and_crop(bgr: np.ndarray, cfg: dict) -> AlignResult:
+def framing(cfg: dict, sku: str | None) -> dict:
+    """Alignment settings for this piece. Sanal frames by kind (measured on his
+    live store photos, 2026-12-11): rings and earrings small, necklaces big
+    and higher. The first by_kind entry whose sku pattern matches wins."""
     acfg = cfg["alignment"]
+    for kind in acfg.get("by_kind", []):
+        if sku and re.match(kind["sku"], sku):
+            return {**acfg, "target_fill_ratio": kind["target_fill_ratio"], "body_centre_y": kind["body_centre_y"]}
+    return acfg
+
+
+def align_and_crop(bgr: np.ndarray, cfg: dict, sku: str | None = None) -> AlignResult:
+    acfg = framing(cfg, sku)
     canvas_w, canvas_h = acfg["canvas_size_px"]
     target_fill = acfg["target_fill_ratio"]
     max_rot = acfg["max_rotation_correction_deg"]

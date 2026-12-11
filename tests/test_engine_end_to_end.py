@@ -173,6 +173,22 @@ def test_floor_reflection_is_found_faded_and_not_an_edge_problem():
     assert abs(g1[above].sum() / g0[above].sum() - 1) < 0.005, "the body's colour is not changed"
 
 
+def test_framing_follows_the_kind_of_piece_in_the_sku():
+    """Rings small, necklaces big and higher, unknown or no SKU = the default.
+    PSRST (earrings) must not be read as PSR (ring)."""
+    raw = make_product_image(rotation_deg=0, shape="idol", background=0, seed=1, reflection_strength=0,
+                             floor_reflection=0.8, floor_shift=150)
+    acfg = CFG["alignment"]
+    kinds = {k["kind"]: k for k in acfg["by_kind"]}
+    for sku, want in (("PSR306W-12-021", kinds["ring"]), ("PSRST12W-07", kinds["earrings"]),
+                      ("PGNL68-069", kinds["necklace"]), ("PIDLA98-052", kinds["idol"]),
+                      ("PGB21-26-091", acfg), (None, acfg)):
+        a = align.align_and_crop(raw, CFG, sku)
+        assert abs(a.fill_ratio - want["target_fill_ratio"]) < 0.01, sku
+        assert abs((a.floor_y - a.body_height / 2) - a.image.shape[0] * want["body_centre_y"]) <= 3, sku
+        assert a.confidence >= acfg["min_confidence_to_auto_apply"], sku
+
+
 def test_no_floor_inside_a_product_that_has_no_reflection():
     """No reflection -> no floor, or one at the very bottom: a floor line
     through the product would darken the product itself."""

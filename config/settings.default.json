@@ -36,8 +36,15 @@
     "background_diff_threshold": 18,
     "min_piece_area_ratio": 0.005,
     "min_subject_area_ratio": 0.002,
-    "black_backdrop_below": 24
+    "black_backdrop_below": 24,
+    "by_kind": [
+      {"kind": "idol", "sku": "PID", "target_fill_ratio": 0.59, "body_centre_y": 0.49},
+      {"kind": "ring", "sku": "(PSR|PGR|PSGR|PGGR|PMSR|PMRNNR|PER)\\d", "target_fill_ratio": 0.5, "body_centre_y": 0.49},
+      {"kind": "earrings", "sku": "P[A-Z]*ST\\d", "target_fill_ratio": 0.52, "body_centre_y": 0.49},
+      {"kind": "necklace", "sku": "P[A-Z]*N[SLM]\\d", "target_fill_ratio": 0.77, "body_centre_y": 0.43}
+    ]
   },
+  "_comment_by_kind": "alignment.by_kind: framing per kind of piece, picked by the SKU in the file name (sku = pattern from its start; first match wins; no match or no SKU = target_fill_ratio and body_centre_y above, which fit bangles). Measured 2026-12-11 on Sanal's live store photos with the tool's own detection: rings 0.50 (25 photos), earrings 0.52 (20), idols 0.59 (20 + 9 test-set), necklaces 0.77 centred at 0.43 (20), bangles 0.65 (20).",
   "retouch": {
     "_comment": "Product colour is never changed (owner, 2026-12-07). reflection_lift: dark reflections on the metal, found by colour (metal hue band, tinted for their lightness), lifted in brightness only. Lift acts on the smooth tone (blur tone_blur, in product heights): below lift_to x the metal's bright L*, it closes `strength` of the gap (soft knee `knee` L*), at most max_gain x in light. reflection_fade (Sanal's floor reflection, fitted on his first 13 pairs) = brightness kept below the floor, by distance in product heights. Areas whose smooth tone is below keep_below_L (L*) are depth, not reflections, and stay as shot. Only dark areas within near_bright of bright metal are lifted, and none within keep_edge of the black backdrop (the outline's dark rim).",
     "reflection_lift": {
