@@ -144,6 +144,28 @@
   .touch-fig img { display: block; width: 100%; aspect-ratio: 1; cursor: crosshair; }
   .touch-fig.busy img { cursor: progress; opacity: .8; }
   .touch-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  .compare.three { grid-template-columns: 1fr 1fr 1fr; }
+  .review { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .review-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .review-head b { font-size: 14px; }
+  .chip-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+  .chip-group > span { width: 118px; flex: none; color: var(--faint); font-size: 12px; }
+  .tag { border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; color: var(--muted); }
+  .tag:hover { border-color: #4b4335; color: var(--text); }
+  .tag.on { border-color: var(--gold); background: rgba(217,178,95,.14); color: var(--gold-2); }
+  .review textarea { min-height: 54px; margin-top: 4px; }
+  .tile .cap .mark { float: right; margin-left: 6px; }
+  .mark.good { color: var(--ok); }
+  .mark.work { color: var(--warn); }
+  .change { display: flex; gap: 14px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .change:last-child { border-bottom: 0; }
+  .change .what { flex: 1; }
+  .change .what b { display: block; font-weight: 600; }
+  .change .what span { color: var(--faint); font-size: 12px; }
+  .bar-row { display: grid; grid-template-columns: 180px 1fr 44px; gap: 12px; align-items: center; padding: 5px 0; font-size: 13px; }
+  .bar-row .track { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .bar-row .fill { height: 100%; background: linear-gradient(90deg, var(--gold-deep), var(--gold)); }
+  .bar-row .n { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
   .toast { position: fixed; right: 22px; bottom: 22px; background: var(--panel-2); border: 1px solid var(--line); padding: 11px 16px; border-radius: 12px; box-shadow: var(--shadow); opacity: 0; transform: translateY(8px); transition: opacity .25s, transform .25s; pointer-events: none; z-index: 30; }
   .toast.show { opacity: 1; transform: none; }
 
@@ -191,6 +213,7 @@
   <nav class="tabs" role="tablist">
     <button class="active" data-tab="edit">Edit photos</button>
     <button data-tab="eyes">Needs your eyes <span class="badge" id="eyes-badge" hidden>0</span></button>
+    <button data-tab="learning">Reviews &amp; learning</button>
     <button data-tab="help">Help</button>
     <button data-tab="feedback">Feedback</button>
     <button data-tab="settings">Settings</button>
@@ -261,7 +284,7 @@
         <ol class="list" id="queue-list"></ol>
       </div>
       <div class="card">
-        <h3>Recently finished <span class="count">· click a photo to compare with the raw</span></h3>
+        <h3>Recently finished <span class="count">· click a photo to compare and review it</span></h3>
         <div class="gallery" id="gallery"></div>
       </div>
     </div>
@@ -272,6 +295,45 @@
     <p class="intro">The tool wasn't sure about these, so it <b>didn't save anything</b> for them. Look at each one:
       fix it by hand and press <b>Done, I fixed it</b>, or press <b>Try again</b>.</p>
     <div class="eyes-list" id="eyes-list"></div>
+  </section>
+
+  <!-- ================= REVIEWS & LEARNING ================= -->
+  <section class="tab" id="tab-learning">
+    <p class="intro">Every photo you review teaches the tool. Open a finished photo, mark what's wrong
+      (or press <b>Good as it is</b>), and add your own version when you retouch one yourself.
+      When enough reviews agree, the change shows up here: press <b>Use this</b> and new photos come out that way.</p>
+    <div class="stats" style="grid-template-columns: repeat(3, 1fr); margin-top: 0">
+      <div class="card stat"><div class="n" id="lr-reviews">0</div><div class="t">Photos reviewed</div></div>
+      <div class="card stat done"><div class="n" id="lr-good">–</div><div class="t">Good as they were</div></div>
+      <div class="card stat"><div class="n" id="lr-versions">0</div><div class="t">Your own versions</div></div>
+    </div>
+    <div class="cols" style="grid-template-columns: 1.4fr 1fr">
+      <div class="card">
+        <h3>What the tool can change now</h3>
+        <div id="lr-proposals"></div>
+        <div class="row" id="lr-undo-row" hidden>
+          <button class="btn ghost" onclick="undoChange()">Undo the last change</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>What you marked most</h3>
+        <div id="lr-tags"></div>
+        <h3 style="margin-top:18px">Good as they were, by version</h3>
+        <div id="lr-versions-list"></div>
+      </div>
+    </div>
+    <div class="cols" style="grid-template-columns: 1.4fr 1fr">
+      <div class="card">
+        <h3>Changes made</h3>
+        <div id="lr-changes"></div>
+      </div>
+      <div class="card">
+        <h3>Send your reviews</h3>
+        <p class="muted" style="margin-top:0">Packs every review, with its photos and your versions, into one file to send on
+          WhatsApp. The next update learns from them too, including what the tool can't change by itself yet.</p>
+        <button class="btn" onclick="shareReviews()">Send reviews…</button>
+      </div>
+    </div>
   </section>
 
   <!-- ================= HELP ================= -->
@@ -337,8 +399,21 @@
     <div class="compare">
       <figure><div class="ph" id="cmp-before"></div><figcaption><b>Before</b> · the Neuroviz raw</figcaption></figure>
       <figure><div class="ph" id="cmp-after"></div><figcaption><b>After</b> · <span id="cmp-after-name"></span></figcaption></figure>
+      <figure id="cmp-mine-fig" hidden><div class="ph" id="cmp-mine"></div><figcaption><b>Your version</b> · <span id="cmp-mine-name"></span></figcaption></figure>
     </div>
     <p class="muted" id="cmp-check" style="margin:12px 2px 0"></p>
+    <div class="review" id="review">
+      <div class="review-head"><b>Your review</b><span class="muted" id="rv-status"></span></div>
+      <div id="rv-tags"></div>
+      <textarea id="rv-note" placeholder="Anything else? (optional)"></textarea>
+      <div class="row">
+        <button class="btn" id="rv-version" onclick="addVersion()" title="Pick your own retouched photo of this shot">Add my version…</button>
+        <span class="muted" id="rv-msg"></span>
+        <div class="spacer"></div>
+        <button class="btn ok" onclick="saveReview('good')">Good as it is</button>
+        <button class="btn primary" onclick="saveReview('needs_work')">Save review</button>
+      </div>
+    </div>
     <div id="touch" hidden>
       <p class="muted" style="margin:0 2px 10px">Click inside each black camera reflection on the gold. Each click fixes one;
         <b>Undo</b> takes back the last. Nothing changes on disk until you press <b>Save</b>.</p>
@@ -401,6 +476,7 @@ function showTab(name) {
   document.querySelectorAll('nav.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('section.tab').forEach((s) => s.classList.toggle('active', s.id === 'tab-' + name));
   if (name === 'help' && !showTab.guide) api().get_naming_guide().then((g) => { $('#guide').innerHTML = g; showTab.guide = true; });
+  if (name === 'learning') loadLearning();
 }
 document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -496,11 +572,13 @@ function renderJobs(j) {
     g.replaceChildren(h('div', { class: 'empty', style: 'grid-column:1/-1' }, icon('i-image', 40), 'Finished photos will appear here'));
   } else {
     g.replaceChildren(...j.recent.map((job) => {
-      const key = job.path + '|' + job.finished_at;
+      const key = job.path + '|' + job.finished_at + '|' + job.review;
       if (!tiles.has(key)) {
         const ph = h('div', { class: 'ph' });
+        const mark = job.review === 'good' ? h('span', { class: 'mark good', title: 'You marked it good' }, '✓')
+          : job.review ? h('span', { class: 'mark work', title: 'You reviewed it' }, '✎') : null;
         const tile = h('button', { class: 'tile', title: job.path, onclick: () => openCompare(job.path) },
-          ph, h('div', { class: 'cap' }, job.finished_name || job.name));
+          ph, h('div', { class: 'cap' }, mark, job.finished_name || job.name));
         api().thumb(job.path, 'finished', 260).then((src) => { if (src) ph.replaceWith(h('img', { src, alt: job.finished_name || job.name })); });
         tiles.set(key, tile);
       }
@@ -553,12 +631,108 @@ async function openCompare(path) {
   $('#cmp-check').textContent = r.fidelity
     ? `Double-checked against the catalogue photo: same product, ${Math.round(r.fidelity.coverage * 100)}% of it covered.`
     : 'No catalogue photo of this shot to double-check against.';
+  loadReview(path);
 }
+
+// ---------------- review ----------------
+const TAG_GROUPS = [
+  ['Size and place', ['too_big', 'too_small', 'too_high', 'too_low', 'cut_off']],
+  ['Gold', ['gold_too_dark', 'gold_too_bright', 'colour_changed']],
+  ['Clean-up', ['specks_left', 'reflection_left', 'detail_lost']],
+  ['Floor and backdrop', ['floor_too_strong', 'floor_too_weak', 'background']],
+];
+let rvTags = new Set();
+function showMine(src, name) {
+  $('#cmp-mine-fig').hidden = !src; $('.compare').classList.toggle('three', !!src);
+  if (src) { $('#cmp-mine').replaceWith(h('img', { src, id: 'cmp-mine', alt: 'Your version' })); $('#cmp-mine-name').textContent = name || ''; }
+}
+function rvStatus(r) {
+  $('#rv-status').textContent = !r || !r.verdict ? '· not reviewed yet'
+    : r.verdict === 'good' ? '· you marked it good as it is' : '· saved';
+}
+async function loadReview(path) {
+  rvTags = new Set(); $('#rv-note').value = ''; $('#rv-msg').textContent = ''; showMine(null);
+  $('#cmp-mine').replaceWith(h('div', { class: 'ph', id: 'cmp-mine' }));
+  const r = await api().review_get(path);
+  if (path !== cmpPath) return;
+  const rv = r.review;
+  if (rv) { rvTags = new Set(rv.tags || []); $('#rv-note').value = rv.note || ''; }
+  rvStatus(rv);
+  if (r.version) showMine(r.version, rv.sanal && rv.sanal.file);
+  $('#rv-tags').replaceChildren(...TAG_GROUPS.map(([label, ids]) => h('div', { class: 'chip-group' },
+    h('span', {}, label),
+    ids.map((id) => {
+      const b = h('button', { class: 'tag' + (rvTags.has(id) ? ' on' : ''), onclick: () => {
+        rvTags.has(id) ? rvTags.delete(id) : rvTags.add(id); b.classList.toggle('on', rvTags.has(id));
+      } }, r.tags[id]);
+      return b;
+    }))));
+}
+async function saveReview(verdict) {
+  const note = $('#rv-note').value.trim();
+  if (verdict === 'needs_work' && !rvTags.size && !note && $('#cmp-mine-fig').hidden) {
+    $('#rv-msg').textContent = 'Mark what is wrong, write a note, or add your version.'; return;
+  }
+  const r = await api().review_save(cmpPath, verdict, [...rvTags], note);
+  if (!r.ok) { $('#rv-msg').textContent = r.why; return; }
+  if (verdict === 'good') { rvTags.clear(); document.querySelectorAll('#rv-tags .tag').forEach((b) => b.classList.remove('on')); }
+  rvStatus(r.review); $('#rv-msg').textContent = '';
+  toast(verdict === 'good' ? 'Marked good as it is' : 'Review saved'); refresh();
+}
+async function addVersion() {
+  $('#rv-version').disabled = true; $('#rv-msg').textContent = 'Checking your version…';
+  try {
+    const r = await api().review_add_version(cmpPath);
+    $('#rv-msg').textContent = r.ok ? '' : (r.why || '');
+    if (r.ok) { showMine(r.version, r.review.sanal.file); rvStatus(r.review); toast('Your version is saved with this photo'); refresh(); }
+  } finally { $('#rv-version').disabled = false; }
+}
+
+// ---------------- reviews & learning tab ----------------
+async function loadLearning() {
+  const s = await api().learning_summary();
+  renderLearning(s);
+}
+function renderLearning(s) {
+  $('#lr-reviews').textContent = s.reviews;
+  $('#lr-good').textContent = s.reviews ? Math.round(100 * s.good / s.reviews) + '%' : '–';
+  $('#lr-versions').textContent = s.versions;
+  const props = s.proposals.map((p) => h('div', { class: 'change' },
+    h('div', { class: 'what' }, h('b', {}, p.what), h('span', {}, p.evidence)),
+    h('button', { class: 'btn primary', onclick: () => applyChange(p.id) }, 'Use this')));
+  const waiting = s.progress.map((p) => h('div', { class: 'change' },
+    h('div', { class: 'what' }, h('b', {}, `${p.kind}: ${p.reviews} of ${p.needed} reviews`),
+      h('span', {}, `A change for ${p.kind.toLowerCase()} can be suggested after ${p.needed} reviews.`))));
+  $('#lr-proposals').replaceChildren(...(props.length || waiting.length ? [...props, ...waiting]
+    : [h('div', { class: 'empty' }, icon('i-check', 34), s.reviews ? 'Your reviews agree with how the tool works now.' : 'Review a few finished photos to start.')]));
+  $('#lr-undo-row').hidden = !s.can_undo;
+  const max = Math.max(1, ...s.tags.map((t) => t.count));
+  $('#lr-tags').replaceChildren(...(s.tags.length ? s.tags.slice(0, 8).map((t) => h('div', { class: 'bar-row' },
+    h('span', {}, t.tag), h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${100 * t.count / max}%` })), h('span', { class: 'n' }, String(t.count))))
+    : [h('p', { class: 'muted' }, 'Nothing marked yet.')]));
+  $('#lr-versions-list').replaceChildren(...(s.by_version.length ? s.by_version.map((v) => h('div', { class: 'bar-row' },
+    h('span', {}, 'Version ' + v.version), h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${100 * v.good / v.total}%` })),
+    h('span', { class: 'n' }, `${v.good}/${v.total}`)))
+    : [h('p', { class: 'muted' }, 'No reviews yet.')]));
+  $('#lr-changes').replaceChildren(...(s.changes.length ? s.changes.map((c) => h('div', { class: 'change' },
+    h('div', { class: 'what' }, h('b', {}, c.what), h('span', {}, new Date(c.ts * 1000).toLocaleString() + (c.undone ? ' · undone' : '')))))
+    : [h('p', { class: 'muted' }, 'No changes yet.')]));
+}
+async function applyChange(id) {
+  const r = await api().learning_apply(id);
+  if (!r.ok) { toast(r.why); return loadLearning(); }
+  renderLearning(r.summary); toast('Done: new photos come out this way');
+}
+async function undoChange() {
+  const r = await api().learning_undo();
+  if (r.ok) { renderLearning(r.summary); toast('Undone: ' + r.undone); }
+}
+async function shareReviews() { toast('Packing your reviews…'); const r = await api().share_reviews(); toast(`Reviews file ready in Finder (${r.mb} MB)`); }
 function closeModal() { if (!$('#touch').hidden) touchCancel(); $('#modal').hidden = true; }
 
 // ---------------- fix reflections ----------------
 function setTouchMode(on) {
-  $('#touch').hidden = !on; $('.compare').hidden = on; $('#cmp-check').hidden = on;
+  $('#touch').hidden = !on; $('.compare').hidden = on; $('#cmp-check').hidden = on; $('#review').hidden = on;
   for (const id of ['#cmp-fix', '#cmp-open', '#cmp-show']) $(id).hidden = on;
 }
 function touchState(n, msg) {

@@ -73,6 +73,25 @@ def save_local(update: dict) -> None:
     tmp.replace(CONFIG_LOCAL)
 
 
+def _local_swap(path: list, value=None, delete: bool = False) -> tuple[bool, object]:
+    """Set (or delete) one nested value in settings.local.json; returns
+    whether it was there before and its old value (for undo)."""
+    current = json.loads(CONFIG_LOCAL.read_text(encoding="utf-8")) if CONFIG_LOCAL.exists() else {}
+    node = current
+    for k in path[:-1]:
+        node = node.setdefault(k, {})
+    had, old = path[-1] in node, node.get(path[-1])
+    if delete:
+        node.pop(path[-1], None)
+    else:
+        node[path[-1]] = value
+    CONFIG_LOCAL.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_LOCAL.with_suffix(".tmp")
+    tmp.write_text(json.dumps(current, indent=2), encoding="utf-8")
+    tmp.replace(CONFIG_LOCAL)
+    return had, old
+
+
 def resolve_folders(cfg: dict) -> dict:
     folders = {k: str(Path(v).expanduser()) for k, v in cfg["folders"].items()}
     for k, p in folders.items():
@@ -219,9 +238,15 @@ class Api:
                     "status": j["status"], "reason": j["reason"], "finished_at": j["finished_at"],
                     "finished_name": Path(exports[0]).name if exports else None}
 
+        from calibration import learn
+
+        def reviewed(j):
+            r = learn.load(Path(self.folders["reviews"]), Path(j["path"]))
+            return {**view(j), "review": r and r.get("verdict")}
+
         return {
             "queue": [view(j) for j in self.db.jobs(("processing", "pending"), 200)],
-            "recent": [view(j) for j in self.db.jobs(("done",), 48, newest_first=True)],
+            "recent": [reviewed(j) for j in self.db.jobs(("done",), 48, newest_first=True)],
             "needs_eyes": [view(j) for j in self.db.jobs(("exception", "failed"), 300, newest_first=True)],
         }
 
@@ -349,6 +374,116 @@ class Api:
         self._touch = None
         return {"ok": True}
 
+    # --- reviews and learning ---
+    def _finished_pair(self, path: str) -> tuple[Path, Path] | None:
+        job = self.db.get(path)
+        fin = self._file(path, "finished") if job is not None and job["status"] == "done" else None
+        return (Path(path), fin) if fin is not None and fin.exists() else None
+
+    def _version_thumb(self, path: str) -> str | None:
+        from calibration import learn
+        f = next(learn.review_dir(Path(self.folders["reviews"]), Path(path)).glob("sanal.*"), None)
+        return _data_url(f, 900) if f else None
+
+    def review_get(self, path: str):
+        from calibration import learn
+        r = learn.load(Path(self.folders["reviews"]), Path(path))
+        return {"tags": learn.TAGS, "review": r, "version": self._version_thumb(path) if r and r.get("sanal") else None}
+
+    def _logged(self, path: str, r: dict) -> dict:
+        feedback_log.log_review(Path(self.folders["logs"]), file_path=path, verdict=r["verdict"], tags=r["tags"],
+                                note=r["note"], version=bool(r.get("sanal")))
+        return r
+
+    def review_save(self, path: str, verdict: str, tags: list | None = None, note: str = ""):
+        from calibration import learn
+        pair = self._finished_pair(path)
+        if pair is None:
+            return {"ok": False, "why": "This photo isn't finished yet."}
+        try:
+            r = learn.save_review(Path(self.folders["reviews"]), *pair, self.cfg, verdict=verdict, tags=tags or [],
+                                  note=note or "", app_version=__version__)
+        except ValueError as e:
+            return {"ok": False, "why": str(e)}
+        return {"ok": True, "review": self._logged(path, r)}
+
+    def review_add_version(self, path: str):
+        """Sanal picks his own retouch of this photo."""
+        if self.window is None:
+            return {"ok": False, "why": None}
+        import webview
+        picked = self.window.create_file_dialog(
+            webview.FileDialog.OPEN, file_types=("Photos (*.webp;*.jpg;*.jpeg;*.png;*.tif;*.tiff)",))
+        return self._attach_version(path, Path(picked[0])) if picked else {"ok": False, "why": None}
+
+    def _attach_version(self, path: str, version: Path):
+        from calibration import learn
+        pair = self._finished_pair(path)
+        if pair is None:
+            return {"ok": False, "why": "This photo isn't finished yet."}
+        try:
+            r = learn.attach_version(Path(self.folders["reviews"]), *pair, version, self.cfg, __version__)
+        except ValueError as e:
+            return {"ok": False, "why": str(e)}
+        return {"ok": True, "review": self._logged(path, r), "version": self._version_thumb(path)}
+
+    def _history(self) -> tuple[list, Path]:
+        f = Path(self.folders["logs"]) / "learning_history.jsonl"
+        rows = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()] if f.exists() else []
+        return rows, f
+
+    def _last_applied(self, rows: list) -> dict | None:
+        undone = {r["of"] for r in rows if r["type"] == "undo"}
+        return next((r for r in reversed(rows) if r["type"] == "apply" and r["ts"] not in undone), None)
+
+    def learning_summary(self):
+        from calibration import learn
+        s = learn.summary(learn.all_reviews(Path(self.folders["reviews"])), self.cfg)
+        rows, _ = self._history()
+        undone = {r["of"] for r in rows if r["type"] == "undo"}
+        s["changes"] = [{"what": r["what"], "ts": r["ts"], "undone": r["ts"] in undone}
+                        for r in reversed(rows) if r["type"] == "apply"][:10]
+        s["can_undo"] = self._last_applied(rows) is not None
+        return s
+
+    def learning_apply(self, proposal_id: str):
+        """Uses one proposed change (settings.local.json, on this Mac)."""
+        from calibration import learn
+        p = next((p for p in learn.propose(learn.all_reviews(Path(self.folders["reviews"])), self.cfg)
+                  if p["id"] == proposal_id), None)
+        if p is None:
+            return {"ok": False, "why": "That change isn't suggested any more."}
+        had, old = _local_swap(p["path"], p["value"])
+        rows, f = self._history()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "apply", "ts": time.time(), "id": p["id"], "what": p["what"], "path": p["path"],
+                                 "value": p["value"], "had": had, "before": old}) + "\n")
+        self.cfg = load_config()
+        return {"ok": True, "summary": self.learning_summary()}
+
+    def learning_undo(self):
+        rows, f = self._history()
+        last = self._last_applied(rows)
+        if last is None:
+            return {"ok": False, "why": "Nothing to undo."}
+        _local_swap(last["path"], last["before"], delete=not last["had"])
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "undo", "ts": time.time(), "of": last["ts"]}) + "\n")
+        self.cfg = load_config()
+        return {"ok": True, "undone": last["what"], "summary": self.learning_summary()}
+
+    def share_reviews(self):
+        """Every review with its photos, the learning history and this Mac's
+        settings, in one zip for the next update to learn from."""
+        from calibration import learn
+        logs = Path(self.folders["logs"])
+        dest = logs / "reviews_bundle.zip"
+        learn.share_bundle(Path(self.folders["reviews"]),
+                           [CONFIG_LOCAL, logs / "learning_history.jsonl", logs / "feedback_log.jsonl"], dest)
+        _select_in_finder(str(dest))
+        return {"path": str(dest), "mb": round(dest.stat().st_size / 1e6, 1)}
+
     # --- folders and options ---
     def choose_folder(self, kind: str):
         if kind not in CHOOSABLE_FOLDERS or self.window is None:
@@ -465,11 +600,17 @@ def selftest() -> int:
     tc, lc = cfg["touchup"], cfg["retouch"]["reflection_lift"]
     m, _ = touchup.select_reflection(disc, prod, 340, 200, 200, tc, lc)
     fixed = m is not None and touchup.fill_reflection(disc, m, prod, 340, tc, lc)[200, 200].mean() > 60
-    ok = (fixed and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
+    # Reviews: a review and "his version" (the finished photo itself) are kept and measured.
+    from calibration import learn
+    root, finished = Path(folders["reviews"]), shoot / "SELF-1.5_1.webp"
+    learn.save_review(root, raws[0], finished, cfg, verdict="needs_work", tags=["too_big"], note="", app_version=__version__)
+    rv = learn.attach_version(root, raws[0], finished, finished, cfg, __version__)
+    reviewed = bool(rv["sanal"]["fill"]) and learn.summary(learn.all_reviews(root), cfg)["reviews"] == 1
+    ok = (fixed and reviewed and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
           and "IMG_0001 edited.webp" in exports and "SELF-1.5_1.webp" in exports
           and again == {"new": 0, "already_finished": 2, "ignored": 2} and UI_INDEX.exists())
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
-          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} config={CONFIG_DEFAULT}")
+          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} reviews={reviewed} config={CONFIG_DEFAULT}")
     if not ok:
         print(json.dumps(feedback_log.read_recent(Path(folders["logs"])), indent=1))
     return 0 if ok else 1

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.8.0 — reviews: Sanal teaches the tool (2026-12-11)
+
+The owner asked for an internal review option: Sanal reviews the tool's
+photos, gives feedback, adds his own retouched version, and the tool learns
+from all of it.
+
+- **Review any finished photo** (open it from *Recently finished*): press
+  *Good as it is*, or mark what's wrong (size and place, gold, clean-up,
+  floor and backdrop), add a note, and press *Save review*. *Add my
+  version…* takes his own retouch of the same shot; it is checked to be the
+  same photo and shown beside the tool's. Reviewed photos get a ✓ or ✎ in
+  the gallery.
+- **Every review is kept** (`~/ParakkatImageEditor/reviews/`): the raw, the
+  tool's photo as he saw it, his version, and what he said.
+- **The tool learns** (*Reviews & learning* tab, `calibration/learn.py`):
+  - Framing per kind of piece: his versions are measured directly; *Too
+    big / small / high / low* move the tool's value one step; any other
+    review says it was right.
+  - Lift of dark reflections on the gold: from *Gold too dark / bright*.
+    Not measured from his versions: the lift moves the gold's overall
+    brightness by 2 L* at most, while his versions differ by 4-5 L* in
+    overall tone, which is not copied (colour stays as shot).
+  - Once 5 reviews of a kind agree (`config.learning`), the change is
+    proposed with its evidence. *Use this* applies it to this Mac
+    (settings.local.json); *Undo the last change* takes it back. Nothing
+    changes without a press.
+  - The tab also shows how many photos were good as they were, per
+    version, so each update can be judged on Sanal's own verdicts.
+- **Send reviews** zips every review with its photos for the next update:
+  `python src/calibration/learn.py <folder>` reads it on any machine.
+- Checked on the 13 test photos with Sanal's finals as his versions: each
+  is matched and measured in 0.4 s; the idol versions (median 0.59)
+  agree with the framing set in 0.7.0, so nothing is proposed.
+
 ## 0.7.0 — each kind of piece framed like Sanal frames it (2026-12-11)
 
 Sanal doesn't size every piece the same. Measured with the tool's own

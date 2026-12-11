@@ -175,6 +175,12 @@ GUIDE_HTML = """
   kind of piece in the SKU, as on your store photos: rings and earrings smaller,
   idols a little smaller, necklaces bigger and higher.</li>
 </ul>
+<p><b>Teach the tool</b>: open any finished photo and review it under the pictures.
+Press <i>Good as it is</i>, or mark what's wrong (too big, gold too dark, specks left...)
+and press <i>Save review</i>. If you retouch a photo yourself, press <i>Add my version</i>
+and pick your file. In <i>Reviews &amp; learning</i> the tool suggests changes once enough
+reviews agree; press <i>Use this</i> to make new photos come out that way, or
+<i>Undo the last change</i>. <i>Send reviews</i> packs them up for the next update.</p>
 <p><b>Big black camera reflections</b> (the camera or the photographer mirrored as a
 black shape on polished gold): open the photo in <i>Recently finished</i>, press
 <i>Fix reflections</i> and click inside each black shape. It is rebuilt in the

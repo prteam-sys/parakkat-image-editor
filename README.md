@@ -141,6 +141,29 @@ defaults.
 
 Recalibrate periodically as the library grows (`config.calibration`).
 
+## Reviews and learning (the everyday loop)
+
+Sanal reviews finished photos in the app (the photo view: *Good as it is*,
+or marks like *Too big* / *Gold too dark* / *Black specks left*, a note, and
+*Add my version* for his own retouch). Each review is kept in
+`~/ParakkatImageEditor/reviews/<photo> <id>/` with the raw, the tool's
+photo, his version and `review.json`.
+
+`src/calibration/learn.py` turns them into proposals (*Reviews & learning*
+tab): framing per kind of piece (his versions measured directly; marks move
+the value one step) and the lift of dark reflections (marks only). A change
+is proposed once `config.learning.min_reviews` agree; *Use this* writes it
+to `settings.local.json` on that Mac, *Undo the last change* takes it back.
+
+To fold Sanal's learning into the shipped defaults: he presses *Send
+reviews* (a zip with the photos); unzip it and run
+`python src/calibration/learn.py <unzipped>/reviews` from the repo, look at
+the proposals and his `settings.local.json`, and ship the agreed values in
+`config/settings.default.json` with a new version. The other marks (specks,
+floor reflection...) and his versions are the material for the next
+engine change: compare his versions with the tool's photo pixel by pixel
+(see `calibration/calibrate.py register`).
+
 ## File names (also shown in-app under "Help")
 
 A name never stops a photo from being edited. It only decides:

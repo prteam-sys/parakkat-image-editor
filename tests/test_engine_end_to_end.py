@@ -179,7 +179,7 @@ def test_framing_follows_the_kind_of_piece_in_the_sku():
     raw = make_product_image(rotation_deg=0, shape="idol", background=0, seed=1, reflection_strength=0,
                              floor_reflection=0.8, floor_shift=150)
     acfg = CFG["alignment"]
-    kinds = {k["kind"]: k for k in acfg["by_kind"]}
+    kinds = acfg["by_kind"]
     for sku, want in (("PSR306W-12-021", kinds["ring"]), ("PSRST12W-07", kinds["earrings"]),
                       ("PGNL68-069", kinds["necklace"]), ("PIDLA98-052", kinds["idol"]),
                       ("PGB21-26-091", acfg), (None, acfg)):

@@ -7,6 +7,7 @@ One append-only JSONL file. Two kinds of entries:
      bad filename).
   - "feedback": written when Sanal uses the in-app feedback field to flag
      something in plain language.
+  - "touchup" and "review": his reflection clicks and his photo reviews.
 
 This file is exactly what Sanal's Claude session reads (claude_review_prompt
 in calibration/, or an ad-hoc "what's in today's feedback log?") to propose
@@ -54,6 +55,13 @@ def log_touchup(logs_dir: Path, *, file_path: str, clicks: list) -> None:
     """Each reflection fixed by hand: where (as shares of the photo) and
     whether the tool took it. Labelled examples for a future automatic fix."""
     _append(logs_dir, {"type": "touchup", "ts": time.time(), "file": file_path, "clicks": clicks})
+
+
+def log_review(logs_dir: Path, *, file_path: str, verdict: str, tags: list, note: str, version: bool) -> None:
+    """Sanal's review of a finished photo (the full record, photos included,
+    is in the reviews folder)."""
+    _append(logs_dir, {"type": "review", "ts": time.time(), "file": file_path, "verdict": verdict,
+                       "tags": tags, "note": note, "his_version": version})
 
 
 _append_lock = threading.Lock()  # batch worker threads all append to the same file

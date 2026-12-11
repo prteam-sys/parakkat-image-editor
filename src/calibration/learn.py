@@ -1,0 +1,271 @@
+"""
+Reviews and learning: Sanal's verdict on each finished photo, his own
+version when he retouches one himself, and what the tool learns from them.
+
+A review lives in its own folder (reviews/<photo> <id>/): the raw, the
+tool's finished photo as he saw it, his version if he gave one, and
+review.json. Nothing here is a trained model. Each review becomes a target
+value for a few plain settings, and a change is proposed only when enough
+reviews agree (config.learning). A person applies a proposal (the app's
+"Use this"); nothing changes silently, and every change can be undone.
+
+Learned now:
+  - framing per kind of piece (how big, how high): his version is measured
+    directly; "too big / small / high / low" move the tool's value one step;
+  - how much dark reflections on the gold are lifted: "gold too dark /
+    bright" move it one step. Not measured from his versions: the lift
+    moves the gold's overall brightness by 2 L* at most, while his versions
+    differ by 4-5 L* in overall tone, which the owner ruled is not copied
+    (colour stays as shot). Measuring would learn his tone, not the lift.
+A review that doesn't complain about one of these says the value was right.
+Everything else he marks (specks, floor reflection, colour...) is counted
+and travels in the Send reviews bundle, for the next update.
+
+On a bundle Sanal sent:  python -m calibration.learn <reviews folder>
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from image_engine import align, naming
+from pipeline.queue import read_image
+
+TAGS = {  # id: the words on the button
+    "too_big": "Too big", "too_small": "Too small", "too_high": "Too high", "too_low": "Too low",
+    "gold_too_dark": "Gold too dark", "gold_too_bright": "Gold too bright", "colour_changed": "Colour changed",
+    "specks_left": "Black specks left", "detail_lost": "Detail lost", "reflection_left": "Camera reflection left",
+    "floor_too_strong": "Floor reflection too strong", "floor_too_weak": "Floor reflection too weak",
+    "background": "Background not clean", "cut_off": "Piece cut off",
+}
+_STEPS = {"too_big": ("fill", -1), "too_small": ("fill", 1), "too_high": ("centre", 1), "too_low": ("centre", -1),
+          "gold_too_dark": ("lift", 1), "gold_too_bright": ("lift", -1)}
+KIND_NAMES = {"idol": "Idols", "ring": "Rings", "earrings": "Earrings", "necklace": "Necklaces", "other": "Other pieces"}
+LABEL_BAND = 0.86  # the SKU label sits below this share of the height
+
+
+# ---------------- measuring ----------------
+def framing_of(bgr: np.ndarray, cfg: dict) -> tuple[float, float] | None:
+    """(fill, centre) of a finished photo, measured the way the tool frames:
+    the longer of the body's width and height (top to the floor line) over
+    the photo's side, and the body's middle as a share of the height."""
+    h_img, w_img = bgr.shape[:2]
+    work = bgr.copy()
+    work[int(h_img * LABEL_BAND):] = 0  # ponytail: no piece reaches the label band (necklaces end ~0.82)
+    pieces = align.product_pieces(align.subject_mask(work, cfg), cfg)
+    if not pieces:
+        return None
+    x, y, w, h = cv2.boundingRect(np.vstack(pieces))
+    floor = align.floor_below_all_pieces(work, pieces)
+    body = (floor - y) if floor is not None else h
+    return round(max(w, body) / min(h_img, w_img), 4), round((y + body / 2) / h_img, 4)
+
+
+def same_photo(a: np.ndarray, b: np.ndarray) -> bool:
+    """True if b is a version of the same shot as a (keypoints line up)."""
+    from calibration.calibrate import register
+
+    def small(im):
+        s = min(1.0, 1200 / max(im.shape[:2]))
+        return cv2.resize(im, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    return register(small(a), small(b), min_inliers=40) is not None
+
+
+# ---------------- storing reviews ----------------
+def review_dir(root: Path, raw: Path) -> Path:
+    return root / f"{raw.stem} {hashlib.sha1(str(raw).encode('utf-8')).hexdigest()[:8]}"
+
+
+def load(root: Path, raw: Path) -> dict | None:
+    f = review_dir(root, raw) / "review.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+    except json.JSONDecodeError:
+        return None
+
+
+def all_reviews(root: Path) -> list[dict]:
+    out = []
+    for f in sorted(Path(root).glob("*/review.json")):
+        try:
+            out.append(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return out
+
+
+def _write(d: Path, review: dict) -> None:
+    tmp = d / "review.json.tmp"
+    tmp.write_text(json.dumps(review, indent=1), encoding="utf-8")
+    tmp.replace(d / "review.json")
+
+
+def _start(root: Path, raw: Path, finished: Path, cfg: dict, app_version: str) -> tuple[Path, dict]:
+    """The review's folder, holding the raw and the tool's photo as seen now."""
+    d = review_dir(root, raw)
+    d.mkdir(parents=True, exist_ok=True)
+    review = load(root, raw) or {"raw": str(raw), "name": raw.name, "verdict": None, "tags": [], "note": "", "sanal": None}
+    if not any(d.glob("raw.*")):
+        shutil.copy2(raw, d / f"raw{raw.suffix.lower()}")
+    shutil.copy2(finished, d / f"tool{finished.suffix.lower()}")
+    sku = naming.label_sku(raw.name, cfg)
+    tool = read_image(finished)
+    fr = framing_of(tool, cfg) if tool is not None else None
+    review.update({
+        "sku": sku, "kind": align.kind_of(cfg, sku) or "other", "app_version": app_version, "ts": time.time(),
+        # ponytail: lift as set now, not when the photo was made; differs only if changed in between
+        "tool": {"fill": fr and fr[0], "centre": fr and fr[1], "lift": cfg["retouch"]["reflection_lift"]["strength"]},
+    })
+    return d, review
+
+
+def save_review(root: Path, raw: Path, finished: Path, cfg: dict, *, verdict: str, tags: list, note: str,
+                app_version: str) -> dict:
+    if verdict not in ("good", "needs_work"):
+        raise ValueError("Unknown verdict.")
+    tags = [t for t in tags if t in TAGS] if verdict == "needs_work" else []
+    d, review = _start(root, raw, finished, cfg, app_version)
+    review.update({"verdict": verdict, "tags": tags, "note": (note or "").strip()})
+    _write(d, review)
+    return review
+
+
+def attach_version(root: Path, raw: Path, finished: Path, version: Path, cfg: dict, app_version: str) -> dict:
+    """Sanal's own retouch of this photo: kept beside the tool's, and measured."""
+    mine, raw_img = read_image(version), read_image(raw)
+    if mine is None:
+        raise ValueError("Couldn't open that photo.")
+    if raw_img is None or not same_photo(raw_img, mine):
+        raise ValueError("That photo doesn't match this one. Pick your version of the same shot.")
+    d, review = _start(root, raw, finished, cfg, app_version)
+    for old in d.glob("sanal.*"):
+        old.unlink()
+    shutil.copy2(version, d / f"sanal{version.suffix.lower()}")
+    fr = framing_of(mine, cfg)
+    review["sanal"] = {"file": version.name, "fill": fr and fr[0], "centre": fr and fr[1]}
+    review["verdict"] = "needs_work"  # he made his own: the tool's wasn't right as it was
+    _write(d, review)
+    return review
+
+
+# ---------------- learning ----------------
+def _target(review: dict, knob: str, step: float) -> float | None:
+    """What this review says the value should have been."""
+    mine = (review.get("sanal") or {}).get(knob)
+    if mine is not None:
+        return float(mine)
+    base = (review.get("tool") or {}).get(knob)
+    if base is None or review.get("verdict") is None:
+        return None
+    moves = {_STEPS[t][1] for t in review.get("tags", []) if t in _STEPS and _STEPS[t][0] == knob}
+    if len(moves) > 1:
+        return None  # marked both ways
+    return float(base) + (moves.pop() * step if moves else 0.0)
+
+
+def _current(cfg: dict, knob: str, kind: str | None) -> tuple[float, list]:
+    if knob == "lift":
+        return cfg["retouch"]["reflection_lift"]["strength"], ["retouch", "reflection_lift", "strength"]
+    key = "target_fill_ratio" if knob == "fill" else "body_centre_y"
+    if kind == "other":
+        return cfg["alignment"][key], ["alignment", key]
+    return cfg["alignment"]["by_kind"][kind][key], ["alignment", "by_kind", kind, key]
+
+
+def _say(knob: str, kind: str | None, cur: float, new: float) -> str:
+    if knob == "lift":
+        return f"Gold: lift dark reflections {'more' if new > cur else 'less'} ({cur:.2f} → {new:.2f})"
+    name = KIND_NAMES.get(kind, kind)
+    if knob == "fill":
+        return f"{name}: {'smaller' if new < cur else 'bigger'} in the photo ({cur:.0%} → {new:.0%} of its height)"
+    return f"{name}: placed {'higher' if new < cur else 'lower'} ({cur:.0%} → {new:.0%} down the photo)"
+
+
+def _groups(reviews: list[dict], cfg: dict) -> dict:
+    lcfg, kinds = cfg["learning"], cfg["alignment"]["by_kind"]
+    groups: dict = {}
+    for r in sorted(reviews, key=lambda r: r.get("ts", 0)):
+        kind = r.get("kind") or "other"
+        if kind != "other" and kind not in kinds:
+            continue  # a kind no longer in the settings
+        for knob in ("fill", "centre", "lift"):
+            t = _target(r, knob, lcfg["step"][knob])
+            if t is not None:
+                groups.setdefault((knob, None if knob == "lift" else kind), []).append((t, r))
+    return {k: v[-lcfg["recent"]:] for k, v in groups.items()}
+
+
+def propose(reviews: list[dict], cfg: dict) -> list[dict]:
+    """Setting changes the reviews agree on, with the evidence in plain words."""
+    lcfg, out = cfg["learning"], []
+    for (knob, kind), items in _groups(reviews, cfg).items():
+        if len(items) < lcfg["min_reviews"]:
+            continue
+        lo, hi = lcfg["range"][knob]
+        new = round(min(hi, max(lo, float(np.median([t for t, _ in items])))), 2)
+        cur, path = _current(cfg, knob, kind)
+        if abs(new - cur) < lcfg["min_change"][knob] - 1e-9:
+            continue
+        versions = sum((r.get("sanal") or {}).get(knob) is not None for _, r in items)
+        said = sum(any(_STEPS.get(t, ("",))[0] == knob for t in r.get("tags", [])) for _, r in items)
+        parts = [f"{versions} of your own versions" if versions else "", f"{said} marked by you" if said else "",
+                 f"{len(items) - versions - said} fine as they were" if len(items) - versions - said else ""]
+        out.append({"id": f"{knob}:{kind or 'all'}", "knob": knob, "kind": kind, "path": path, "current": cur,
+                    "value": new, "what": _say(knob, kind, cur, new),
+                    "evidence": f"From {len(items)} reviews: " + ", ".join(x for x in parts if x) + "."})
+    return out
+
+
+def summary(reviews: list[dict], cfg: dict) -> dict:
+    done = [r for r in reviews if r.get("verdict")]
+    by_version: dict = {}
+    for r in done:
+        v = by_version.setdefault(r.get("app_version", "?"), {"good": 0, "total": 0})
+        v["total"] += 1
+        v["good"] += r["verdict"] == "good"
+    tags: dict = {}
+    for r in done:
+        for t in r.get("tags", []):
+            tags[t] = tags.get(t, 0) + 1
+    need = cfg["learning"]["min_reviews"]
+    progress = sorted({KIND_NAMES.get(kind, kind): len(items) for (knob, kind), items in _groups(done, cfg).items()
+                       if knob == "fill" and len(items) < need}.items())
+    return {
+        "reviews": len(done), "good": sum(r["verdict"] == "good" for r in done),
+        "versions": sum(bool(r.get("sanal")) for r in done),
+        "by_version": [{"version": k, **v} for k, v in sorted(by_version.items(), key=lambda kv: _vkey(kv[0]))],
+        "tags": [{"tag": TAGS[t], "count": n} for t, n in sorted(tags.items(), key=lambda kv: -kv[1])],
+        "progress": [{"kind": k, "reviews": n, "needed": need} for k, n in progress],
+        "proposals": propose(done, cfg),
+    }
+
+
+def _vkey(v: str) -> tuple:
+    return tuple(int(x) if x.isdigit() else 0 for x in v.split("."))
+
+
+def share_bundle(root: Path, extra: list[Path], dest_zip: Path) -> Path:
+    """Every review (photos included) plus the given files, in one zip."""
+    dest_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(dest_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(Path(root).rglob("*")):
+            if p.is_file() and not p.name.endswith(".tmp"):
+                zf.write(p, arcname=str(Path("reviews") / p.relative_to(root)))
+        for p in extra:
+            if p.exists():
+                zf.write(p, arcname=p.name)
+    return dest_zip
+
+
+if __name__ == "__main__":
+    cfg = json.loads((Path(__file__).resolve().parents[2] / "config" / "settings.default.json").read_text(encoding="utf-8"))
+    print(json.dumps(summary(all_reviews(Path(sys.argv[1])), cfg), indent=1, ensure_ascii=False))

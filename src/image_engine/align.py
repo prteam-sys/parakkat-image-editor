@@ -152,15 +152,24 @@ def floor_below_all_pieces(bgr: np.ndarray, pieces: list) -> int | None:
     return max(floors) if found else None
 
 
+def kind_of(cfg: dict, sku: str | None) -> str | None:
+    """The kind of piece (a by_kind name) from the SKU: the first whose sku
+    pattern matches, or None (framed with the default values)."""
+    for name, kind in cfg["alignment"].get("by_kind", {}).items():
+        if sku and re.match(kind["sku"], sku):
+            return name
+    return None
+
+
 def framing(cfg: dict, sku: str | None) -> dict:
     """Alignment settings for this piece. Sanal frames by kind (measured on his
     live store photos, 2026-12-11): rings and earrings small, necklaces big
-    and higher. The first by_kind entry whose sku pattern matches wins."""
-    acfg = cfg["alignment"]
-    for kind in acfg.get("by_kind", []):
-        if sku and re.match(kind["sku"], sku):
-            return {**acfg, "target_fill_ratio": kind["target_fill_ratio"], "body_centre_y": kind["body_centre_y"]}
-    return acfg
+    and higher."""
+    acfg, name = cfg["alignment"], kind_of(cfg, sku)
+    if name is None:
+        return acfg
+    kind = acfg["by_kind"][name]
+    return {**acfg, "target_fill_ratio": kind["target_fill_ratio"], "body_centre_y": kind["body_centre_y"]}
 
 
 def align_and_crop(bgr: np.ndarray, cfg: dict, sku: str | None = None) -> AlignResult:
