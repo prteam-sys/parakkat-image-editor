@@ -48,7 +48,8 @@ TAGS = {  # id: the words on the button
     "background": "Background not clean", "cut_off": "Piece cut off",
 }
 _STEPS = {"too_big": ("fill", -1), "too_small": ("fill", 1), "too_high": ("centre", 1), "too_low": ("centre", -1),
-          "gold_too_dark": ("lift", 1), "gold_too_bright": ("lift", -1)}
+          "gold_too_dark": ("lift", 1), "gold_too_bright": ("lift", -1),
+          "floor_too_weak": ("shadow", 1), "floor_too_strong": ("shadow", -1)}
 KIND_NAMES = {"idol": "Idols", "ring": "Rings", "earrings": "Earrings", "necklace": "Necklaces", "other": "Other pieces"}
 LABEL_BAND = 0.86  # the SKU label sits below this share of the height
 
@@ -123,7 +124,8 @@ def _start(root: Path, raw: Path, finished: Path, cfg: dict, app_version: str) -
     review.update({
         "sku": sku, "kind": align.kind_of(cfg, sku) or "other", "app_version": app_version, "ts": time.time(),
         # ponytail: lift as set now, not when the photo was made; differs only if changed in between
-        "tool": {"fill": fr and fr[0], "centre": fr and fr[1], "lift": cfg["retouch"]["reflection_lift"]["strength"]},
+        "tool": {"fill": fr and fr[0], "centre": fr and fr[1], "lift": cfg["retouch"]["reflection_lift"]["strength"],
+                 "shadow": cfg["retouch"]["reflection_fade"].get("strength", 1.0)},
     })
     return d, review
 
@@ -175,6 +177,8 @@ def _target(review: dict, knob: str, step: float) -> float | None:
 def _current(cfg: dict, knob: str, kind: str | None) -> tuple[float, list]:
     if knob == "lift":
         return cfg["retouch"]["reflection_lift"]["strength"], ["retouch", "reflection_lift", "strength"]
+    if knob == "shadow":
+        return cfg["retouch"]["reflection_fade"].get("strength", 1.0), ["retouch", "reflection_fade", "strength"]
     key = "target_fill_ratio" if knob == "fill" else "body_centre_y"
     if kind == "other":
         return cfg["alignment"][key], ["alignment", key]
@@ -182,6 +186,8 @@ def _current(cfg: dict, knob: str, kind: str | None) -> tuple[float, list]:
 
 
 def _say(knob: str, kind: str | None, cur: float, new: float) -> str:
+    if knob == "shadow":
+        return f"Floor shadow: keep {'more' if new > cur else 'less'} of it under the piece ({cur:.2f} → {new:.2f})"
     if knob == "lift":
         return f"Gold: lift dark reflections {'more' if new > cur else 'less'} ({cur:.2f} → {new:.2f})"
     name = KIND_NAMES.get(kind, kind)
@@ -197,10 +203,10 @@ def _groups(reviews: list[dict], cfg: dict) -> dict:
         kind = r.get("kind") or "other"
         if kind != "other" and kind not in kinds:
             continue  # a kind no longer in the settings
-        for knob in ("fill", "centre", "lift"):
+        for knob in ("fill", "centre", "lift", "shadow"):
             t = _target(r, knob, lcfg["step"][knob])
             if t is not None:
-                groups.setdefault((knob, None if knob == "lift" else kind), []).append((t, r))
+                groups.setdefault((knob, None if knob in ("lift", "shadow") else kind), []).append((t, r))
     return {k: v[-lcfg["recent"]:] for k, v in groups.items()}
 
 

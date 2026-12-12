@@ -19,7 +19,7 @@ CFG = json.loads((ROOT / "config" / "settings.default.json").read_text())
 
 def _review(kind="ring", verdict="needs_work", tags=(), fill=0.5, centre=0.49, lift=0.5, mine=None, ts=0):
     return {"kind": kind, "verdict": verdict, "tags": list(tags), "ts": ts, "app_version": "0.8.0",
-            "tool": {"fill": fill, "centre": centre, "lift": lift}, "sanal": mine}
+            "tool": {"fill": fill, "centre": centre, "lift": lift, "shadow": 1.0}, "sanal": mine}
 
 
 def test_reviews_that_agree_become_one_proposal_each():
@@ -132,6 +132,18 @@ def test_app_review_version_apply_and_undo(tmp_path, monkeypatch):
     import zipfile
     names = zipfile.ZipFile(bundle).namelist()
     assert f"reviews/{d.name}/sanal.jpg" in names and "settings.local.json" in names
+
+
+def test_floor_shadow_reviews_move_one_setting():
+    weak = [_review(tags=["floor_too_weak"], ts=i) for i in range(5)]
+    p = learn.propose(weak, CFG)
+    assert [(x["id"], x["path"], x["current"], x["value"]) for x in p] == [
+        ("shadow:all", ["retouch", "reflection_fade", "strength"], 1.0, 1.15)]
+    assert "keep more" in p[0]["what"]
+    strong = [_review(tags=["floor_too_strong"], ts=i) for i in range(5)] + [_review(kind="ring", ts=9)]
+    assert [x["value"] for x in learn.propose(strong, CFG)] == [0.85]
+    mixed = weak[:3] + [_review(tags=["floor_too_strong"], ts=i) for i in range(3)]
+    assert learn.propose(mixed, CFG) == [], "marked both ways: no change"
 
 
 def _touch(marks=(), clicks=(), saved=True):

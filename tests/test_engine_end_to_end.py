@@ -173,6 +173,31 @@ def test_floor_reflection_is_found_faded_and_not_an_edge_problem():
     assert abs(g1[above].sum() / g0[above].sum() - 1) < 0.005, "the body's colour is not changed"
 
 
+def test_a_reflection_already_faint_is_kept_and_a_bright_one_fades_as_before():
+    """Shadow already reduced in Neuroviz must not be darkened twice: below the level
+    Sanal's finished photos show, the reflection is left as it is; a bright one is
+    faded exactly as before (the floor only raises the keep where the fixed curve
+    would go under it)."""
+    import copy
+    fixed_only = copy.deepcopy(CFG)
+    fixed_only["retouch"]["reflection_fade"]["floor_L"] = [[0, 0], [0.4, 0]]  # the old fade alone
+
+    def kept(floor_reflection, cfg):
+        raw = make_product_image(rotation_deg=0, shape="idol", background=0, seed=1, reflection_strength=0,
+                                 floor_reflection=floor_reflection, floor_shift=150)
+        a = align.align_and_crop(raw, CFG)
+        band = slice(a.floor_y + 5, a.floor_y + a.body_height // 10)
+        g = lambda im: cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(float)[band].sum()
+        return g(retouch.smooth_reflections(a.image, cfg, a.floor_y, a.body_height).image) / g(a.image)
+
+    assert abs(kept(0.8, CFG) - kept(0.8, fixed_only)) < 0.02, "a bright reflection fades as before"
+    assert kept(0.2, fixed_only) < 0.4 < 0.55 < kept(0.2, CFG), "a faint one keeps more than the old fade left"
+    assert kept(0.08, CFG) > 0.97, "a very faint one is left alone"
+    off = copy.deepcopy(CFG)
+    off["retouch"]["reflection_fade"]["strength"] = 0.5
+    assert kept(0.8, off) < kept(0.8, CFG) - 0.05, "strength below 1 fades more, the knob the learning tab moves"
+
+
 def test_framing_follows_the_kind_of_piece_in_the_sku():
     """Rings small, necklaces big and higher, unknown or no SKU = the default.
     PSRST (earrings) must not be read as PSR (ring)."""

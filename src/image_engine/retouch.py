@@ -23,7 +23,10 @@ Retouch: what the tool changes on the product, and what it must never change.
    openings and eyes are not specks (see find_specks).
 4. The floor reflection below the product is darkened the way Sanal does it
    (about x0.5 right under the product, x0.2 a tenth of its height lower,
-   gone by ~0.4 of its height), as a blend toward the backdrop.
+   gone by ~0.4 of its height), as a blend toward the backdrop. A reflection
+   already as faint as in Sanal's finished photos (or fainter, e.g. the
+   shadow already reduced in Neuroviz) is left as it is: the fade never takes
+   it below `reflection_fade.floor_L` (scaled by `strength`).
 
 Every number lives in config.retouch. Pixels the tool doesn't change stay
 bit-identical to the input.
@@ -55,6 +58,27 @@ def reflection_fade(t: np.ndarray, fcfg: dict) -> np.ndarray:
     gone = fcfg["gone_by_body_heights"]
     tail = np.clip((gone - t) / (0.4 * gone), 0, 1)  # last 40% of the reach fades to nothing
     return keep * tail
+
+
+def _floor_keep(region: np.ndarray, bg: np.ndarray, t: np.ndarray, body_height: float, fcfg: dict) -> np.ndarray:
+    """Brightness each reflection pixel keeps at least, so one that is already as faint as
+    Sanal's finished photos have it (or fainter, e.g. shadow already reduced in Neuroviz) is
+    left alone instead of being darkened twice. Brighter ones are unaffected: this only
+    raises the keep where the fixed curve would take the reflection below `floor_L`."""
+    strength = fcfg.get("strength", 1.0)
+    if strength <= 0:
+        return np.zeros((region.shape[0], 1, 1), np.float32)
+    pts = np.array(fcfg["floor_L"], np.float64)  # [[distance in body heights, L*], ...]
+    L = np.interp(t, pts[:, 0], pts[:, 1]) * strength
+    target = np.where(L > 8, ((L + 16) / 116) ** 3, L / 903.3).astype(np.float32)  # linear light
+    lin = _to_linear(np.clip(np.round(region), 0, 255).astype(np.uint8))
+    bg_lin = _to_linear(np.clip(np.round(bg), 0, 255).astype(np.uint8).reshape(1, 1, 3))[0, 0]
+    w = np.array([0.2126, 0.7152, 0.0722], np.float32)  # RGB
+    excess = np.maximum(((lin - bg_lin) * w).sum(-1), 1e-6)
+    sigma = max(1.0, fcfg.get("floor_blur", 0.004) * body_height)
+    excess = np.maximum(cv2.GaussianBlur(excess, (0, 0), sigma), 1e-6)
+    gain = np.minimum(1.0, target[:, None] / excess)  # the share of light that may go
+    return (gain ** (1 / 2.2))[..., None].astype(np.float32)  # the fade blends in sRGB, so convert
 
 
 _V = np.arange(256, dtype=np.float64) / 255.0
@@ -255,7 +279,9 @@ def smooth_reflections(bgr: np.ndarray, cfg: dict, floor_y: int | None = None,
     if faded:
         bg = background_color(bgr, cfg["alignment"]["background_sample_border_px"]).astype(np.float32)
         t = (np.arange(floor_y, bgr.shape[0]) - floor_y) / body_height
-        keep = reflection_fade(t, rcfg["reflection_fade"])[:, None, None]
+        fcfg = rcfg["reflection_fade"]
+        keep = np.minimum(1.0, reflection_fade(t, fcfg) * fcfg.get("strength", 1.0))[:, None, None]
+        keep = np.maximum(keep, _floor_keep(out[floor_y:], bg, t, body_height, fcfg))
         out[floor_y:] = bg + (out[floor_y:] - bg) * keep
         touched[floor_y:] = True
 

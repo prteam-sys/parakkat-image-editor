@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.1 — the shadow under the piece is not darkened twice (2026-12-12)
+
+The owner said the floor shadow came out far too faint: Neuroviz photos are
+already generated with the shadow reduced, and the tool then darkened it again.
+Also "this black really isn't going away" (the big black reflections on the
+gold: still outlined for a click, not removed by themselves; see 0.9.0).
+
+- **A faint floor reflection is left alone.** The fade still darkens a bright
+  reflection exactly as before, but it never takes any reflection below the
+  level Sanal's finished photos show (about L* 7 at the floor, 5 a few percent
+  lower, 3.5 at 0.08 of the height, gone by 0.4). A reflection already under
+  that level is kept as shot. Measured on Sanal's 13 pairs: error against his
+  photos 1.92 -> 2.12 L* (0.2 L*, not visible), bias -0.82 -> -0.04; on the same
+  raws with the shadow already reduced to 30% in light, the shadow that is left
+  goes from L* 3.1 to 4.6 (15%: 1.9 to 3.6).
+- **A shadow knob.** `retouch.reflection_fade.strength` (1.0) scales the whole
+  fade: above 1 keeps more shadow, below 1 fades more. The review marks
+  *Floor reflection too weak / too strong* (already in the review panel) now
+  feed the learning tab: five photos marked the same way propose a 0.15 step,
+  to apply or undo like the others.
+- 39 tests pass (2 new).
+
 ## 0.9.0 — the tool finds the black reflections for you (2026-12-11)
 
 The owner asked for a stronger way to fade and retouch the big black camera
