@@ -30,7 +30,7 @@ if not getattr(sys, "frozen", False):
 from app import __version__, feedback_log  # noqa: E402
 from app.update_checker import check_for_update  # noqa: E402
 from image_engine.naming import GUIDE_HTML  # noqa: E402
-from pipeline.queue import read_image, run_batch, save_finished  # noqa: E402
+from pipeline.queue import process_one, read_image, run_batch, save_finished  # noqa: E402
 from pipeline.state import JobStateDB  # noqa: E402
 from pipeline.watcher import scan_once  # noqa: E402
 
@@ -148,6 +148,7 @@ class Api:
         self._update: dict | None = None
         self._thumbs: dict = {}
         self._touch: dict | None = None  # the photo open in Fix reflections
+        self._finish_now = False  # "Finish them as they are": the batch holds no photo for a check
         self._reload()
         threading.Thread(target=self._watch_loop, daemon=True).start()
         threading.Thread(target=self._check_update_quietly, daemon=True).start()
@@ -166,15 +167,21 @@ class Api:
         self._last_scan = {**r, "at": time.time()}
         return r
 
-    def _start_batch(self) -> bool:
+    def _hold(self) -> bool:
+        """Whether a photo waits for Sanal's check of its black reflections before it is exported."""
+        return bool(self.cfg["finish_review"]["enabled"]) and not self._finish_now
+
+    def _start_batch(self, finish_now: bool = False) -> bool:
         with self._lock:
             if self._running() or not self.db.counts().get("pending"):
                 return False
+            self._finish_now = finish_now
             self._stop = threading.Event()
             self._batch_started = time.time()
             self._batch = threading.Thread(
                 target=run_batch, daemon=True,
-                args=(Path(self.folders["job_state_db"]), self.cfg, self.folders), kwargs={"stop": self._stop})
+                args=(Path(self.folders["job_state_db"]), self.cfg, self.folders),
+                kwargs={"stop": self._stop, "hold": self._hold})
             self._batch.start()
             return True
 
@@ -222,7 +229,7 @@ class Api:
             "progress": progress, "last_scan": self._last_scan,
             "folders": {k: self.folders[k] for k in CHOOSABLE_FOLDERS},
             "output_location": self.cfg["output_location"], "watch_folder": self.cfg["watch_folder"],
-            "sku_label": self.cfg["sku_label"]["enabled"],
+            "sku_label": self.cfg["sku_label"]["enabled"], "finish_review": self.cfg["finish_review"]["enabled"],
             "update": self._update,
         }
 
@@ -248,6 +255,7 @@ class Api:
 
         return {
             "queue": [view(j) for j in self.db.jobs(("processing", "pending"), 200)],
+            "waiting": [view(j) for j in self.db.jobs(("review",), 200)],  # retouched, waiting for the reflection check
             "recent": [reviewed(j) for j in self.db.jobs(("done",), 48, newest_first=True)],
             "needs_eyes": [view(j) for j in self.db.jobs(("exception", "failed"), 300, newest_first=True)],
         }
@@ -314,7 +322,7 @@ class Api:
         import cv2
         from image_engine import align, naming, retouch, touchup
         job = self.db.get(path)
-        img = read_image(Path(path)) if job is not None and job["status"] == "done" else None
+        img = read_image(Path(path)) if job is not None and job["status"] in ("done", "review") else None
         if img is None:
             return {"ok": False, "why": "This photo isn't finished yet."}
         a = align.align_and_crop(img, self.cfg, naming.label_sku(Path(path).name, self.cfg))
@@ -328,26 +336,36 @@ class Api:
         x0 = min(max(0, x + w // 2 - side // 2), W - side)
         y0 = min(max(0, y + h // 2 - side // 2), H - side)
         self._touch = {"path": path, "stack": [r.image], "product": product, "crop": (x0, y0, side),
-                       "size": size, "clicks": [], "found": found, "marks": [set(range(len(found)))]}
-        return {"ok": True, "image": self._touch_view(), "fixes": 0, "marks": self._touch_marks()}
+                       "size": size, "clicks": [], "found": found, "marks": [set(range(len(found)))], "batch": []}
+        return {"ok": True, "image": self._touch_view(), "fixes": 0, "marks": self._touch_marks(), "cands": self._touch_cands(),
+                "held": job["status"] == "review", "name": Path(path).name,
+                "left": self.db.counts().get("review", 0)}
 
     def _touch_view(self) -> str | None:
         x0, y0, side = self._touch["crop"]
         return _jpeg_url(self._touch["stack"][-1][y0:y0 + side, x0:x0 + side], 1000)
 
-    def _touch_marks(self) -> list:
-        """Outlines of the likely reflections not fixed yet, as shares of the view."""
+    def _touch_cands(self) -> list:
+        """The outlined blacks not removed yet: an id, the outline(s) as shares of the view, and whether
+        the tool found it (`auto`) or Sanal tapped it."""
         import cv2
         import numpy as np
         t = self._touch
         x0, y0, side = t["crop"]
         out = []
         for i in sorted(t["marks"][-1]):
-            m = t["found"][i]["mask"][y0:y0 + side, x0:x0 + side].astype(np.uint8)
+            f = t["found"][i]
+            m = f["mask"][y0:y0 + side, x0:x0 + side].astype(np.uint8)
             cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            out += [[[round(float(px) / side, 4), round(float(py) / side, 4)]
-                     for px, py in cv2.approxPolyDP(c, 1.5, True)[:, 0]] for c in cs if len(c) > 2]
+            polys = [[[round(float(px) / side, 4), round(float(py) / side, 4)]
+                      for px, py in cv2.approxPolyDP(c, 1.5, True)[:, 0]] for c in cs if len(c) > 2]
+            if polys:
+                out.append({"id": i, "polys": polys, "auto": not f.get("manual")})
         return out
+
+    def _touch_marks(self) -> list:
+        """Outlines of the likely reflections not fixed yet, as shares of the view."""
+        return [p for c in self._touch_cands() for p in c["polys"]]
 
     def touchup_click(self, fx: float, fy: float):
         from image_engine import touchup
@@ -366,7 +384,9 @@ class Api:
             return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks()}
         t["stack"].append(touchup.fill_reflection(img, mask, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"])))
         t["marks"].append(t["marks"][-1] - set(hit))
-        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks()}
+        t["batch"].append(1)
+        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks(),
+                "cands": self._touch_cands()}
 
     def touchup_undo(self):
         t = self._touch
@@ -374,8 +394,54 @@ class Api:
             return {"ok": False, "fixes": 0}
         t["stack"].pop()
         t["marks"].pop()
-        t["clicks"].append({"result": "undo"})
-        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks()}
+        t["clicks"] += [{"result": "undo"}] * (t["batch"].pop() if t["batch"] else 1)  # one per black taken back
+        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks(),
+                "cands": self._touch_cands()}
+
+    def touchup_probe(self, fx: float, fy: float):
+        """Sanal taps a black the tool didn't outline: outline what a fix there would remove (nothing is changed)."""
+        from image_engine import touchup
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        img = t["stack"][-1]
+        x0, y0, side = t["crop"]
+        x = min(img.shape[1] - 1, max(0, x0 + round(fx * side)))
+        y = min(img.shape[0] - 1, max(0, y0 + round(fy * side)))
+        mask, why = touchup.select_reflection(img, t["product"], t["size"], x, y, self.cfg["touchup"],
+                                              self.cfg["retouch"]["reflection_lift"])
+        if mask is None:
+            return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "cands": self._touch_cands()}
+        for i in t["marks"][-1]:  # already outlined: that one
+            m = t["found"][i]["mask"]
+            if (m & mask).sum() > 0.3 * min(m.sum(), mask.sum()):
+                return {"ok": True, "id": i, "cands": self._touch_cands()}
+        t["found"].append({"mask": mask, "x": x, "y": y, "features": {}, "manual": True})
+        t["marks"][-1] = t["marks"][-1] | {len(t["found"]) - 1}
+        return {"ok": True, "id": len(t["found"]) - 1, "cands": self._touch_cands()}
+
+    def touchup_remove(self, ids: list):
+        """Removes the outlined blacks Sanal picked (each rebuilt in the piece's own gold), as one step for Undo."""
+        from image_engine import touchup
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        ids = [i for i in dict.fromkeys(ids) if i in t["marks"][-1]]
+        if not ids:
+            return {"ok": False, "why": "Nothing picked.", "cands": self._touch_cands()}
+        lcfg, tcfg = self.cfg["retouch"]["reflection_lift"], self.cfg["touchup"]
+        x0, y0, side = t["crop"]
+        img = t["stack"][-1]
+        for k, i in enumerate(ids):
+            f = t["found"][i]
+            img = touchup.fill_reflection(img, f["mask"], t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]) + k)
+            t["clicks"].append({"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4),
+                                "result": "fixed", "marked": not f.get("manual")})
+        t["stack"].append(img)
+        t["marks"].append(t["marks"][-1] - set(ids))
+        t["batch"].append(len(ids))
+        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "removed": sum(t["batch"]),
+                "marks": self._touch_marks(), "cands": self._touch_cands()}
 
     def touchup_save(self):
         """Rewrites every size of the finished photo with the fixes."""
@@ -383,25 +449,62 @@ class Api:
         if t is None or len(t["stack"]) < 2:
             return {"ok": False, "why": "Nothing fixed yet."}
         save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
-        x0, y0, side = t["crop"]
-        marks = [{"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4),
-                  "fixed": i not in t["marks"][-1], **f["features"]} for i, f in enumerate(t["found"])]
-        feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"], marks=marks)
+        self._log_touch()
         self._thumbs.clear()
         t["logged"] = True
         self.touchup_close()
-        return {"ok": True, "fixes": len(t["stack"]) - 1}
+        return {"ok": True, "fixes": sum(t["batch"])}
+
+    def _log_touch(self, saved: bool = True):
+        """What the tool outlined and what Sanal did with it, for the learning tab."""
+        t = self._touch
+        x0, y0, side = t["crop"]
+        marks = [{"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4),
+                  "fixed": i not in t["marks"][-1], **f["features"]} for i, f in enumerate(t["found"]) if not f.get("manual")]
+        feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"], marks=marks, saved=saved)
+
+    def touchup_finish(self):
+        """The photo waiting for its check is finished: every size is written with what Sanal removed (nothing is fine)."""
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        job = self.db.get(t["path"])
+        if job is None or job["status"] != "review":
+            return self.touchup_save()
+        written, label = save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
+        self._log_touch()
+        removed = sum(t["batch"])
+        result = json.loads(job["result_json"] or "{}")
+        result.update(status="done", exports=[str(p) for p in written], sku_label=label, reflections_to_check=0,
+                      reflections_removed=removed)
+        self.db.mark_done(t["path"], job["sku"], json.dumps(result))
+        self._thumbs.clear()
+        self._touch = None
+        return {"ok": True, "removed": removed, "left": self.db.counts().get("review", 0)}
+
+    def finish_waiting(self):
+        """Finish every photo waiting for its check just as retouched (no black removed)."""
+        n = self.db.requeue_review()
+        if self._running():
+            self._finish_now = True
+        else:
+            self._start_batch(finish_now=True)
+        return {"ok": True, "n": n, **self.get_state()}
 
     def touchup_close(self):
         """Closing the fix view counts as checked: the photo's flag goes. Closed
         without saving, its outlines were looked at and left: logged as such."""
         t = self._touch
+        job = self.db.get(t["path"]) if t is not None else None
+        if job is not None and job["status"] == "review":  # not decided yet: it stays waiting, nothing is logged
+            self._touch = None
+            return {"ok": True}
         if t is not None:
             self.db.update_result(t["path"], reflections_to_check=0)
-            if not t.get("logged") and t["found"]:
+            if not t.get("logged") and any(not f.get("manual") for f in t["found"]):
                 x0, y0, side = t["crop"]
                 marks = [{"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4), "fixed": False,
-                          **f["features"]} for f in t["found"]]
+                          **f["features"]} for f in t["found"] if not f.get("manual")]
                 feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"],
                                          marks=marks, saved=False)
         self._touch = None
@@ -551,6 +654,11 @@ class Api:
         self._reload()
         return self.get_state()
 
+    def set_finish_review(self, on: bool):
+        save_local({"finish_review": {"enabled": bool(on)}})
+        self._reload()
+        return self.get_state()
+
     def set_sku_label(self, on: bool):
         save_local({"sku_label": {"enabled": bool(on)}})
         self._reload()
@@ -643,11 +751,12 @@ def selftest() -> int:
     learn.save_review(root, raws[0], finished, cfg, verdict="needs_work", tags=["too_big"], note="", app_version=__version__)
     rv = learn.attach_version(root, raws[0], finished, finished, cfg, __version__)
     reviewed = bool(rv["sanal"]["fill"]) and learn.summary(learn.all_reviews(root), cfg)["reviews"] == 1
-    ok = (fixed and reviewed and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
+    held = process_one(raws[0], cfg, folders, hold=True)["status"] == "review"  # waits for the reflection check
+    ok = (fixed and reviewed and held and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
           and "IMG_0001 edited.webp" in exports and "SELF-1.5_1.webp" in exports
           and again == {"new": 0, "already_finished": 2, "ignored": 2} and UI_INDEX.exists())
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
-          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} reviews={reviewed} config={CONFIG_DEFAULT}")
+          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} reviews={reviewed} held={held} config={CONFIG_DEFAULT}")
     if not ok:
         print(json.dumps(feedback_log.read_recent(Path(folders["logs"])), indent=1))
     return 0 if ok else 1

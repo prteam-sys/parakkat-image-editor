@@ -107,8 +107,10 @@ def finished_photo(raw: Path, cfg: dict, folders: dict) -> Path | None:
     return next((d / f"{stem}{ext}" for ext in naming.IMAGE_EXTENSIONS if (d / f"{stem}{ext}").exists()), None)
 
 
-def process_one(path: Path, cfg: dict, folders: dict) -> dict:
-    """Runs the full pipeline on a single file. No shared state, so it's
+def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dict:
+    """Runs the full pipeline on a single file. With `hold`, it stops before the
+    exports (status "review"): the photo waits for Sanal to check its black
+    reflections, and is finished from there (app.touchup_finish). No shared state, so it's
     safe to run on several threads at once. Returns a result dict; never
     raises for an expected failure mode -- those become 'exception'
     outcomes, not crashed workers. The file name never stops a photo: it is
@@ -149,13 +151,13 @@ def process_one(path: Path, cfg: dict, folders: dict) -> dict:
             return {"status": "exception", "sku": sku,
                     "reason": f"Doesn't match catalogue photo: {fid.notes}"}
 
-    written, label = save_finished(retouch_result.image, path, cfg, folders)
-    # Likely black reflections left on the gold: the photo is flagged so Sanal can fix them with a click.
+    # Likely black reflections left on the gold: Sanal is shown them, outlined, to pick which to remove.
     product, size = touchup.product_and_size(retouch_result.image, cfg, align_result.floor_y, align_result.body_height)
     marks = touchup.find_reflections(retouch_result.image, product, size, cfg["touchup"], cfg["retouch"]["reflection_lift"])
+    written, label = ([], None) if hold else save_finished(retouch_result.image, path, cfg, folders)
 
     return {
-        "status": "done",
+        "status": "review" if hold else "done",
         "sku": sku,
         "align_confidence": align_result.confidence,
         "retouch_confidence": retouch_result.confidence,
@@ -201,7 +203,8 @@ def _route_to_exceptions(path: Path, sku: str | None, reason: str, folders: dict
                                    file_path=copied or str(path))
 
 
-def _worker_loop(db_path: Path, cfg: dict, folders: dict, stop: threading.Event | None = None):
+def _worker_loop(db_path: Path, cfg: dict, folders: dict, stop: threading.Event | None = None,
+                 hold: Callable[[], bool] = lambda: False):
     db = JobStateDB(db_path)
     while not (stop and stop.is_set()):  # Pause: finish the photo in hand, take no new one
         job = db.claim_next()
@@ -209,9 +212,11 @@ def _worker_loop(db_path: Path, cfg: dict, folders: dict, stop: threading.Event 
             return
         path = Path(job.path)
         try:
-            result = process_one(path, cfg, folders)
+            result = process_one(path, cfg, folders, hold())
             if result["status"] == "done":
                 db.mark_done(job.path, result["sku"], json.dumps(result))
+            elif result["status"] == "review":
+                db.mark_review(job.path, result["sku"], json.dumps(result))
             else:
                 db.mark_exception(job.path, result.get("sku"), result["reason"])
                 _route_to_exceptions(path, result.get("sku"), result["reason"], folders)
@@ -221,7 +226,7 @@ def _worker_loop(db_path: Path, cfg: dict, folders: dict, stop: threading.Event 
 
 
 def run_batch(db_path: Path, cfg: dict, folders: dict, on_progress: Callable[[dict], None] | None = None,
-              stop: threading.Event | None = None):
+              stop: threading.Event | None = None, hold: Callable[[], bool] = lambda: False):
     """Spins up the worker pool, waits for the queue to drain, then returns
     final counts. `on_progress` (optional) gets polled counts for a UI
     status bar. Only one batch may run against a database at a time (the
@@ -230,7 +235,7 @@ def run_batch(db_path: Path, cfg: dict, folders: dict, on_progress: Callable[[di
     db.requeue_interrupted(max_attempts=cfg["job_queue"]["retry_attempts_on_crash"] + 1)
 
     workers = [
-        threading.Thread(target=_worker_loop, args=(db_path, cfg, folders, stop), daemon=True)
+        threading.Thread(target=_worker_loop, args=(db_path, cfg, folders, stop, hold), daemon=True)
         for _ in range(_worker_count(cfg))
     ]
     for t in workers:

@@ -172,7 +172,7 @@
     "solve_px": 192,
     "iterations": 300,
     "feather": 0.0015,
-    "find": {"dark_below": 0.55, "min_size": 0.015, "min_width": 0.006, "max_core_L": 20, "min_tint": 1.1,
+    "find": {"dark_below": 0.65, "min_size": 0.015, "min_width": 0.006, "max_core_L": 20, "min_tint": 1.1,
              "max_neutral": 0.35, "max_outline": 0.05, "min_lit_ring": 0.6}
   },
   "learning": {
@@ -186,6 +186,8 @@
   "_comment_learning": "learning: Sanal's reviews (Fix it / Good as it is in a finished photo's view) become targets for three settings: the framing of each kind of piece (fill, centre) and how much dark reflections on the gold are lifted (lift = retouch.reflection_lift.strength). Per review: his own version is measured for framing (not for lift: his versions also change the overall tone, which is not copied); 'too big', 'too small', 'too high', 'too low', 'gold too dark/bright' move the tool's value by one step; any other review says the value was right. With at least min_reviews of the latest `recent`, the median target is proposed if it differs by min_change, kept inside range. Proposals change settings.local.json only when someone presses Use this, and can be undone.",
   "_comment_touchup": "touchup: the one-click reflection fix (Fix reflections, in a finished photo's view). From the click: the darkest point within seed_radius; it must be at most max_seed_vs_lit of the lit metal around (the lit_percentile of the metal within search_radius). The area = connected pixels darker than `level` of the way from that point to the lit metal, kept outline_margin off the outline, at most max_extent across; refused if more than max_backdrop_share is neutral black (an opening). Its soft edge (fringe, up to fringe_level of the lit metal) goes with it. Filled with the smooth surface the lit metal around implies (membrane fill on a solve_px grid, context around it), with the metal's grain, feathered in. Lengths are shares of the product's height.",
   "_comment_sku_label": "sku_label: the SKU (from the file name) printed under the product on every export, as on Sanal's catalogue photos. Off by default; the app's switch turns it on. font_size and centre_y are shares of the photo's height.",
+  "finish_review": {"enabled": true},
+  "_comment_finish_review": "finish_review: after a photo is retouched it is held (nothing exported) until Sanal has looked at its black reflections in a pop-up: the tool outlines the likely ones (touchup.find), he picks which to remove (or taps any black it missed), and only then every size is written. enabled=false finishes photos straight away, as before 0.10.0. 'Finish them as they are' in the app skips the check for the photos waiting.",
   "output_location": "next_to_originals",
   "watch_folder": true,
   "_comment_output": "output_location: next_to_originals = finished photos saved beside each raw (Sanal's own folders); separate_folder = under folders.output_root, copying the raw's subfolders. watch_folder: pick up new raws automatically while the app is open.",

@@ -184,12 +184,16 @@ photo of the same shot, named as he already names them
 (`PGB27-22-091.jpg`, or the design code `PGB27.jpg`) counts as shot 1. See
 `src/image_engine/naming.py`'s `GUIDE_HTML` for the full in-app text.
 
-## Black reflections (0.9.0)
+## Black reflections (0.9.0, pop-up in 0.10.0)
 
 Big black camera reflections on polished gold are found, not fixed, by the
-tool (`touchup.find_reflections`, settings `touchup.find`). A photo with
-likely ones gets a ◐ mark; in *Fix reflections* they are outlined and one
-click fixes each. On Sanal's own edits, 2 in 5 outlines were areas he painted
+tool (`touchup.find_reflections`, settings `touchup.find`). Since 0.10.0 a
+retouched photo is held (status `review`, nothing exported) until Sanal has
+seen it in a pop-up: the likely ones are outlined, he taps the ones to remove
+(or taps a black the tool missed, which is outlined for him), and only then
+every size is written (`finish_review.enabled`; *Finish them as they are*
+skips the check). In *Fix reflections* on a finished photo one click still
+fixes each. On Sanal's own edits, 2 in 5 outlines were areas he painted
 out and the rest were designed darks (cut-outs, crevices), so a person
 decides. His fixes and the outlines he leaves are logged, and *Reviews &
 learning* tunes how much the tool outlines (`touchup.find.dark_below`).

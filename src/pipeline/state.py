@@ -18,7 +18,7 @@ from typing import Iterator, Optional
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     path TEXT PRIMARY KEY,
-    status TEXT NOT NULL DEFAULT 'pending',  -- pending | processing | done | exception | failed | handled
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | processing | review | done | exception | failed | handled
     attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
     claimed_at REAL,
@@ -111,6 +111,19 @@ class JobStateDB:
                 (sku, result_json, time.time(), path),
             )
 
+    def mark_review(self, path: str, sku: str | None, result_json: str) -> None:
+        """Retouched, nothing exported yet: it waits for Sanal to check its black reflections."""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE jobs SET status='review', sku=?, result_json=?, finished_at=? WHERE path=?",
+                (sku, result_json, time.time(), path),
+            )
+
+    def requeue_review(self) -> int:
+        """Photos waiting for a check go back in the queue (to be finished as they are)."""
+        with self._connect() as conn:
+            return conn.execute("UPDATE jobs SET status='pending', attempts=0, finished_at=NULL WHERE status='review'").rowcount
+
     def update_result(self, path: str, **fields) -> None:
         """Changes fields of a finished photo's result (e.g. its reflections were checked)."""
         with self._connect() as conn:
@@ -179,5 +192,5 @@ class JobStateDB:
     def finished_since(self, t: float) -> int:
         with self._connect() as conn:
             return conn.execute(
-                "SELECT COUNT(*) FROM jobs WHERE finished_at >= ? AND status IN ('done', 'exception', 'failed')", (t,)
+                "SELECT COUNT(*) FROM jobs WHERE finished_at >= ? AND status IN ('done', 'review', 'exception', 'failed')", (t,)
             ).fetchone()[0]

@@ -157,7 +157,7 @@ def test_reflection_outlines_learn_from_what_sanal_fixes():
     found_more = [_touch([True], [hit, miss, miss]) for _ in range(5)]
     assert learn.propose_finder(found_more[:4], CFG) == [], "too few photos yet"
     p = learn.propose_finder(found_more, CFG)
-    assert [(x["path"], x["current"], x["value"]) for x in p] == [(["touchup", "find", "dark_below"], 0.55, 0.6)]
+    assert [(x["path"], x["current"], x["value"]) for x in p] == [(["touchup", "find", "dark_below"], 0.65, 0.7)]
     assert "5 of the 5 outlines you fixed, 10 reflections you found yourself" in p[0]["evidence"]
 
     # A fix he undid, or a session he cancelled, is not a reflection the tool missed.
@@ -166,7 +166,7 @@ def test_reflection_outlines_learn_from_what_sanal_fixes():
 
     # He leaves most outlines alone: outline fewer.
     ignored = [_touch([False, False, True]) for _ in range(5)] + [_touch([False, False]) for _ in range(3)]
-    assert [x["value"] for x in learn.propose_finder(ignored, CFG)] == [0.5]
+    assert [x["value"] for x in learn.propose_finder(ignored, CFG)] == [0.6]
     # Mostly right and nothing missed: no change.
     assert learn.propose_finder([_touch([True, True]) for _ in range(8)], CFG) == []
     s = learn.summary([], CFG, found_more)

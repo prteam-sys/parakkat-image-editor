@@ -146,6 +146,31 @@
   .touch-fig img { display: block; width: 100%; aspect-ratio: 1; cursor: crosshair; }
   .touch-fig.busy img { cursor: progress; opacity: .8; }
   .touch-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+
+  /* ---- the check before a photo is finished ---- */
+  .rvp { z-index: 25; }
+  .rvp .sheet { width: min(1040px, 100%); }
+  .rvp-grid { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 16px; align-items: start; }
+  .rvp-fig { position: relative; margin: 0; background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+  .rvp-fig img { display: block; width: 100%; aspect-ratio: 1; }
+  .rvp-fig svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .rvp-fig.busy { cursor: progress; }
+  .rvp-fig.busy img { opacity: .8; }
+  #rvp-svg polygon { vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  #rvp-svg .halo { fill: none; stroke: #fff; stroke-width: 7px; opacity: .9; }
+  #rvp-svg .cand { fill: rgba(255, 43, 214, .22); stroke: #ff2bd6; stroke-width: 3.5px; animation: rvpulse 1.6s ease-in-out infinite; }
+  #rvp-svg .pick { fill: rgba(255, 59, 59, .45); stroke: #ff3b3b; stroke-width: 3.5px; }
+  @keyframes rvpulse { 50% { stroke-opacity: .5; fill-opacity: .1; } }
+  .rvp-badge { position: absolute; transform: translate(-50%, -50%); min-width: 26px; height: 26px; padding: 0 7px; border-radius: 13px; background: #ff2bd6; color: #fff; font-weight: 700; font-size: 14px; display: inline-grid; place-items: center; box-shadow: 0 0 0 2px #fff, 0 2px 8px rgba(0,0,0,.6); pointer-events: none; }
+  .rvp-badge.on { background: #ff3b3b; }
+  .rvp-badge.static { position: static; transform: none; flex: none; }
+  .rvp-side p { margin: 0 0 10px; color: var(--muted); }
+  .rvp-side p b { color: var(--text); }
+  .rvp-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 11px; margin-bottom: 8px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font: inherit; }
+  .rvp-row.on { border-color: #ff3b3b; background: rgba(255, 59, 59, .12); }
+  .wait-banner { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 14px 20px; border-color: #ff2bd6; }
+  .wait-banner .muted { font-size: 12.5px; }
+  @media (max-width: 860px) { .rvp-grid { grid-template-columns: 1fr; } }
   .compare.three { grid-template-columns: 1fr 1fr 1fr; }
   .review { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
   .review-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
@@ -239,6 +264,7 @@
         </div>
         <label class="switch"><input type="checkbox" id="watch" onchange="setWatch(this.checked)"> Start new photos automatically</label>
         <label class="switch"><input type="checkbox" id="sku-label" onchange="setSkuLabel(this.checked)"> Write the SKU under the product</label>
+        <label class="switch"><input type="checkbox" id="finish-review" onchange="setFinishReview(this.checked)"> Show me the black reflections to remove before each photo is finished</label>
       </div>
       <div class="card">
         <div class="label"><svg width="16" height="16"><use href="#i-out"/></svg>Finished photos go</div>
@@ -271,6 +297,13 @@
         <div class="now" id="hero-now"></div>
         <div class="row" id="hero-actions"></div>
       </div>
+    </div>
+
+    <div class="card wait-banner" id="wait-banner" hidden>
+      <div><b id="wait-title"></b><div class="muted" id="wait-sub"></div></div>
+      <div class="spacer"></div>
+      <button class="btn" onclick="finishWaiting()" title="Save them exactly as retouched, with no black reflection removed">Finish them as they are</button>
+      <button class="btn primary" onclick="openReviewPopup(true)">Check them now</button>
     </div>
 
     <div class="stats">
@@ -434,6 +467,38 @@
   </div>
 </div>
 
+<div class="modal rvp" id="rvp" hidden>
+  <div class="card sheet" role="dialog" aria-modal="true" aria-labelledby="rvp-title">
+    <header>
+      <h3 id="rvp-title">Check the black reflections</h3>
+      <span class="muted" id="rvp-which"></span>
+      <div class="spacer"></div>
+      <button class="btn ghost" onclick="rvLater()" title="Close this: the photos stay waiting for you">Later</button>
+    </header>
+    <div class="rvp-grid">
+      <figure class="rvp-fig" id="rvp-fig" onclick="rvTap(event)">
+        <img id="rvp-img" alt="The retouched photo: tap a black reflection">
+        <svg id="rvp-svg" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
+        <div id="rvp-badges"></div>
+      </figure>
+      <aside class="rvp-side">
+        <p>The <b style="color:#ff2bd6">pink outlines</b> are black patches that may be camera reflections.
+          <b>Tap an outline to pick it</b>: it turns red and is removed. Leave the ones that are not reflections (an eye, an opening).</p>
+        <p>Missed one? <b>Tap the black patch</b> itself and it is outlined for you.</p>
+        <div id="rvp-list"></div>
+        <label class="switch"><input type="checkbox" id="rvp-hide" onchange="rvDraw()"> Hide the outlines</label>
+        <p class="muted" style="margin-top:12px">Nothing is saved until you press the button below.</p>
+      </aside>
+    </div>
+    <div class="touch-bar">
+      <span id="rvp-msg" class="muted"></span><div class="spacer"></div>
+      <button class="btn" id="rvp-undo" onclick="rvUndo()">Undo</button>
+      <button class="btn" id="rvp-preview" onclick="rvPreview()" title="Show the photo without the picked ones, before finishing">Show without them</button>
+      <button class="btn primary big" id="rvp-finish" onclick="rvFinish()">Finish this photo</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status"></div>
 
 <script>
@@ -498,6 +563,7 @@ function render(st) {
   $('#cat-path').textContent = shortPath(st.folders.catalogue_masters); $('#cat-path').title = st.folders.catalogue_masters;
   $('#watch').checked = st.watch_folder;
   $('#sku-label').checked = st.sku_label;
+  $('#finish-review').checked = st.finish_review;
   document.querySelectorAll('.segmented button').forEach((b) => b.classList.toggle('on', b.dataset.where === st.output_location));
   const sep = st.output_location === 'separate_folder';
   $('#separate-row').hidden = !sep;
@@ -593,6 +659,7 @@ function renderJobs(j) {
     }));
   }
   renderEyes(j.needs_eyes);
+  renderWaiting(j.waiting || []);
 }
 
 function renderEyes(items) {
@@ -788,7 +855,132 @@ async function touchSave() {
   openCompare(cmpPath); refresh();
 }
 function touchCancel() { api().touchup_close(); setTouchMode(false); refresh(); }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (rv.open) rvLater(); else closeModal(); } });
+
+// ---------------- check the black reflections before a photo is finished ----------------
+const rv = { open: false, later: false, busy: false, cands: [], sel: new Set(), fixes: 0, done: 0, count: 0 };
+function renderWaiting(w) {
+  $('#wait-banner').hidden = !w.length;
+  if (w.length) {
+    $('#wait-title').textContent = `${plural(w.length, 'photo is', 'photos are')} waiting for your check`;
+    $('#wait-sub').textContent = 'Retouched but not saved yet. Pick the black reflections to remove; then every size is written.';
+  }
+  if (w.length > rv.count) rv.later = false;  // a new one arrived
+  rv.count = w.length;
+  if (w.length && !rv.open && !rv.later && $('#modal').hidden) openReviewPopup();
+}
+async function openReviewPopup() {
+  if (rv.open) return;
+  rv.open = true; rv.later = false; rv.done = 0; rv.sel = new Set(); rv.cands = []; rv.fixes = 0;
+  $('#rvp').hidden = false;
+  await rvNext();
+}
+function rvClose(msg) {
+  $('#rvp').hidden = true; rv.open = false;
+  if (msg) toast(msg);
+  refresh();
+}
+function rvLater() { api().touchup_close(); rv.later = true; rvClose(); }
+async function rvNext() {
+  const w = (await api().list_jobs()).waiting;
+  if (!w.length) return rvClose(rv.done ? `All checked: ${plural(rv.done, 'photo', 'photos')} finished` : null);
+  rv.sel = new Set(); rv.cands = []; rv.fixes = 0;
+  $('#rvp-which').textContent = `Photo ${rv.done + 1} of ${rv.done + w.length} · ${w[0].name}`;
+  $('#rvp-img').removeAttribute('src'); rvDraw(); rvState('Getting the photo ready…');
+  const r = await api().touchup_open(w[0].path);
+  if (!r.ok) return rvState(r.why);
+  rv.cands = r.cands; $('#rvp-img').src = r.image; rvDraw(); rvState();
+}
+function rvState(msg) {
+  const n = rv.sel.size;
+  $('#rvp-msg').textContent = msg ?? (!rv.cands.length
+    ? "I can't see an obvious black reflection. If you see one, tap it."
+    : n ? `${plural(n, 'black is', 'blacks are')} picked for removal.` : `${plural(rv.cands.length, 'outline', 'outlines')}: tap the ones to remove.`);
+}
+function polyDist(pts, x, y) {
+  let inside = false, best = 1e9;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    const dx = xj - xi, dy = yj - yi, L = dx * dx + dy * dy || 1e-9;
+    const t = Math.max(0, Math.min(1, ((x - xi) * dx + (y - yi) * dy) / L));
+    best = Math.min(best, Math.hypot(x - xi - t * dx, y - yi - t * dy));
+  }
+  return inside ? 0 : best;
+}
+function rvHit(x, y) {
+  let hit = null, bd = 0.03;  // a few pixels of slack: the outlines can be small
+  for (const c of rv.cands) for (const pts of c.polys) { const d = polyDist(pts, x, y); if (d < bd) { bd = d; hit = c; } }
+  return hit;
+}
+function rvDraw() {
+  const hide = $('#rvp-hide').checked, svg = $('#rvp-svg');
+  const poly = (pts, cls) => { const p = document.createElementNS('http://www.w3.org/2000/svg', 'polygon'); p.setAttribute('points', pts.map((q) => q.join(',')).join(' ')); p.setAttribute('class', cls); return p; };
+  const shown = hide ? [] : rv.cands;
+  svg.replaceChildren(...shown.flatMap((c) => c.polys.flatMap((pts) => [poly(pts, 'halo'), poly(pts, rv.sel.has(c.id) ? 'pick' : 'cand')])));
+  $('#rvp-badges').replaceChildren(...shown.map((c, n) => {
+    const all = c.polys.flat();
+    return h('span', { class: 'rvp-badge' + (rv.sel.has(c.id) ? ' on' : ''),
+      style: `left:${Math.max(...all.map((q) => q[0])) * 100}%;top:${Math.min(...all.map((q) => q[1])) * 100}%` }, rv.sel.has(c.id) ? '✓' : String(n + 1));
+  }));
+  $('#rvp-list').replaceChildren(...rv.cands.map((c, n) => h('button', { class: 'rvp-row' + (rv.sel.has(c.id) ? ' on' : ''), onclick: () => rvToggle(c.id) },
+    h('span', { class: 'rvp-badge static' + (rv.sel.has(c.id) ? ' on' : '') }, rv.sel.has(c.id) ? '✓' : String(n + 1)),
+    rv.sel.has(c.id) ? 'Will be removed' : (c.auto ? 'May be a camera reflection' : 'A black you tapped'))));
+  const n = rv.sel.size;
+  $('#rvp-finish').textContent = n ? `Remove ${n} and finish` : (rv.cands.length && !rv.fixes) ? 'Nothing to remove: finish' : 'Finish this photo';
+  $('#rvp-finish').disabled = rv.busy || !$('#rvp-img').getAttribute('src');
+  $('#rvp-preview').disabled = rv.busy || !n; $('#rvp-undo').disabled = rv.busy || !rv.fixes;
+}
+function rvToggle(id) { rv.sel.has(id) ? rv.sel.delete(id) : rv.sel.add(id); rvDraw(); rvState(); }
+async function rvTap(e) {
+  const img = $('#rvp-img');
+  if (rv.busy || !img.getAttribute('src')) return;
+  const b = img.getBoundingClientRect(), x = (e.clientX - b.left) / b.width, y = (e.clientY - b.top) / b.height;
+  const hit = $('#rvp-hide').checked ? null : rvHit(x, y);
+  if (hit) return rvToggle(hit.id);
+  rv.busy = true; $('#rvp-fig').classList.add('busy'); rvState('Looking at that spot…');
+  try {
+    const r = await api().touchup_probe(x, y);
+    if (r.cands) rv.cands = r.cands;
+    if (r.ok) { rv.sel.add(r.id); rvDraw(); rvState('Outlined and picked. Tap it again to un-pick.'); } else { rvDraw(); rvState(r.why); }
+  } finally { rv.busy = false; $('#rvp-fig').classList.remove('busy'); rvDraw(); }
+}
+async function rvApply() {  // removes the picked ones in one step
+  const r = await api().touchup_remove([...rv.sel]);
+  if (r.ok) { $('#rvp-img').src = r.image; rv.cands = r.cands; rv.fixes = r.fixes; rv.sel = new Set(); }
+  return r;
+}
+async function rvPreview() {
+  if (rv.busy) return;
+  rv.busy = true; $('#rvp-fig').classList.add('busy'); rvState('Removing…');
+  try { const r = await rvApply(); rvDraw(); rvState(r.ok ? 'Removed. Looks right? Finish the photo, or Undo.' : r.why); }
+  finally { rv.busy = false; $('#rvp-fig').classList.remove('busy'); rvDraw(); }
+}
+async function rvUndo() {
+  if (rv.busy) return;
+  const r = await api().touchup_undo();
+  if (r.ok) { $('#rvp-img').src = r.image; rv.cands = r.cands; rv.fixes = r.fixes; rv.sel = new Set(); }
+  rvDraw(); rvState();
+}
+async function rvFinish() {
+  if (rv.busy) return;
+  rv.busy = true; rvDraw();
+  try {
+    if (rv.sel.size) { rvState('Removing…'); const a = await rvApply(); if (!a.ok) return rvState(a.why); }
+    rvState('Saving every size…');
+    const r = await api().touchup_finish();
+    if (!r.ok) return rvState(r.why);
+    rv.done++;
+    toast(r.removed ? `Finished: ${plural(r.removed, 'black', 'blacks')} removed` : 'Finished');
+    await rvNext();
+  } finally { rv.busy = false; rvDraw(); }
+}
+async function finishWaiting() {
+  if (rv.open) rvLater();
+  const r = await api().finish_waiting(); render(r);
+  toast(`Finishing ${plural(r.n, 'photo', 'photos')} as they are`); refresh();
+}
+async function setFinishReview(on) { render(await api().set_finish_review(on)); toast(on ? 'Each photo waits for your check of its black reflections' : 'Photos are finished straight away'); }
 
 // ---------------- actions ----------------
 async function act(promise, msg) { const r = await promise; if (msg) toast(msg); refresh(); return r; }

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.10.0 — the black reflections are shown to Sanal before a photo is finished (2026-12-12)
+
+Sanal said the black reflections were not being outlined, or he could not make
+out any outline, so he never got to fix them. The check now comes to him.
+
+- **A pop-up after the retouch.** Each photo is held after it is retouched
+  (nothing is exported yet) and a window opens with the photo big and the
+  likely black reflections outlined in thick pink, numbered. **Tap an outline
+  to pick it** (it turns red); **tap a black the tool missed** and it is
+  outlined and picked for him. *Show without them* previews the removal, *Undo*
+  takes it back, and the big button removes what is picked and finishes the photo:
+  only then are the Shopify, Meta and Instagram sizes written. The next waiting
+  photo follows ("Photo 2 of 5"). *Later* closes the window; the photos wait on
+  the Home page ("N photos are waiting for your check": *Check them now* or
+  *Finish them as they are*) and survive closing the app. Settings has a switch
+  to turn the window off (`finish_review.enabled`), which finishes photos
+  straight away as before.
+- **More outlines.** Most photos showed none: on Sanal's 14 raws today's setting
+  outlined nothing on 9 of them. `touchup.find.dark_below` is now 0.65 (was 0.55):
+  3 photos show none, 11 of his 15 repaints are outlined (was 7), and about 4 in
+  10 outlines are real ones (13 of 32). He is the filter now, so showing more
+  costs only a tap not made.
+- **Learning gets every photo.** What was outlined and what he picked or left
+  is logged for every photo (not only the ones he opened by hand), so
+  *Reviews & learning* and a later automatic model learn from all of it.
+  A black he taps himself counts as one the tool missed.
+- Under the hood: new job status `review`; `process_one(..., hold=True)`;
+  `touchup_probe`, `touchup_remove`, `touchup_finish`, `finish_waiting`.
+
 ## 0.9.1 — the shadow under the piece is not darkened twice (2026-12-12)
 
 The owner said the floor shadow came out far too faint: Neuroviz photos are

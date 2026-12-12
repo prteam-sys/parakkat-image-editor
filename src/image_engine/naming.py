@@ -182,15 +182,19 @@ and pick your file. In <i>Reviews &amp; learning</i> the tool suggests changes o
 reviews agree; press <i>Use this</i> to make new photos come out that way, or
 <i>Undo the last change</i>. <i>Send reviews</i> packs them up for the next update.</p>
 <p><b>Big black camera reflections</b> (the camera or the photographer mirrored as a
-black shape on polished gold): open the photo in <i>Recently finished</i>, press
-<i>Fix reflections</i> and click inside each black shape. It is rebuilt in the
-piece's own gold, keeping a soft shadow so it still looks polished. <i>Undo</i>
-takes back the last click; <i>Save</i> updates every size. Openings, the outline
-and shading are left alone even if clicked. Photos where the tool sees likely
-reflections get a <b>◐</b> and a number in <i>Recently finished</i>; in <i>Fix
-reflections</i> those are outlined with a dashed line. Click inside an outline to
-fix it. An outline can be wrong (an opening or a crease): fix only real
-reflections. The tool learns from what you fix and what you leave.</p>
+black shape on polished gold): after the tool retouches a photo, a window opens with
+the photo and the black patches it thinks are reflections outlined in
+<b>pink</b>. <b>Tap an outline to pick it</b> (it turns red); each picked one is rebuilt
+in the piece's own gold, keeping a soft shadow so it still looks polished. If you see
+a black patch it didn't outline, tap it and it is outlined for you. Then press the
+big button: the photo is finished and every size is saved. <i>Show without them</i>
+previews the removal first and <i>Undo</i> takes it back. <i>Later</i> closes the
+window and the photos wait for you on the Home page (<i>Check them now</i>, or
+<i>Finish them as they are</i> to save them untouched). An outline can be wrong (an
+opening, a crease, an eye): pick only real reflections. The tool learns from what
+you pick and what you leave. Openings, the outline and shading are left alone even
+if tapped. To skip the window, switch off <i>Show me the black reflections</i> in
+Settings; you can still fix a finished photo with <i>Fix reflections</i>.</p>
 <p><b>SKU under the product (optional).</b> Turn on <i>Write the SKU under the
 product</i> to print it in small white letters below the piece, the way the
 catalogue photos have it. The SKU is read from the file name

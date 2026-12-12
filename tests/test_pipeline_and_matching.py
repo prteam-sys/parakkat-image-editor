@@ -245,6 +245,8 @@ def test_fix_reflections_rewrites_every_size_and_logs_the_click(tmp_path):
             return {"status": "done"}
         def update_result(self, path, **fields):
             self.checked.append((path, fields))
+        def counts(self):
+            return {}
     api = Api.__new__(Api)
     api.cfg, api.folders, api.db, api._thumbs, api._touch = cfg, folders, _DB(), {}, None
 
@@ -275,3 +277,75 @@ def test_fix_reflections_rewrites_every_size_and_logs_the_click(tmp_path):
     assert log[-1]["type"] == "touchup" and [c["result"] for c in log[-1]["clicks"]] == ["fixed", "undo", "fixed"]
     assert [c.get("marked") for c in log[-1]["clicks"]] == [True, None, True]
     assert len(log[-1]["marks"]) == 1 and log[-1]["marks"][0]["fixed"] is True and "tint" in log[-1]["marks"][0],         "each outline is logged with its measurements and what Sanal did: data to learn from"
+
+
+def test_photo_waits_for_sanals_check_then_is_finished_with_what_he_picked(tmp_path):
+    """0.10.0: the retouched photo is held (nothing exported); a pop-up shows the outlined blacks, he
+    picks which to remove (or taps one the tool missed), and only then is every size written."""
+    import json as _json
+    import numpy as np
+    from app.main import Api
+    from pipeline.queue import process_one
+    from pipeline.state import JobStateDB
+    from tests.test_engine_end_to_end import _gold_with_reflection
+
+    img, *_ = _gold_with_reflection()
+    folder = tmp_path / "in"
+    folder.mkdir()
+    raws = [folder / f"RAW PGB27-22-091_{n}.png" for n in (1, 2)]
+    for raw in raws:
+        cv2.imwrite(str(raw), cv2.copyMakeBorder(img, 150, 150, 350, 350, cv2.BORDER_CONSTANT, value=0))
+    cfg = _json.loads((ROOT / "config" / "settings.default.json").read_text())
+    folders = {"catalogue_masters": str(tmp_path / "none"), "incoming_raw": str(folder), "logs": str(tmp_path / "logs")}
+    db = JobStateDB(tmp_path / "jobs.sqlite3")
+    for raw in raws:
+        db.enqueue_if_new(str(raw))
+        res = process_one(raw, cfg, folders, hold=True)
+        assert res["status"] == "review" and res["exports"] == [] and res["reflections_to_check"] == 1
+        db.mark_review(str(raw), res["sku"], _json.dumps(res))
+    assert list(folder.glob("PGB27*")) == [], "nothing is exported while the photos wait"
+    assert db.counts() == {"review": 2}
+
+    api = Api.__new__(Api)
+    api.cfg, api.folders, api.db, api._thumbs, api._touch, api._finish_now = cfg, folders, db, {}, None, False
+    assert api._hold() and api.list_jobs()["waiting"][0]["name"] == raws[0].name
+
+    first = api.touchup_open(str(raws[0]))
+    assert first["held"] and first["left"] == 2 and len(first["cands"]) == 1 and first["cands"][0]["auto"]
+    cid = first["cands"][0]["id"]
+    x0, y0, side = api._touch["crop"]
+    f = api._touch["found"][cid]
+    fx, fy = (f["x"] - x0) / side, (f["y"] - y0) / side
+    assert api.touchup_probe(fx, fy)["id"] == cid and len(api._touch["found"]) == 1, "tapping an outlined one picks that one"
+    assert api.touchup_probe(0.02, 0.02)["ok"] is False, "a tap on the backdrop says why"
+    assert api.touchup_remove([99])["ok"] is False
+
+    r = api.touchup_remove([cid])
+    assert r["ok"] and r["fixes"] == 1 and r["cands"] == [] and r["marks"] == []
+    assert len(api.touchup_undo()["cands"]) == 1, "one Undo takes the whole pick back"
+    api.touchup_remove([cid])
+    done = api.touchup_finish()
+    assert done == {"ok": True, "removed": 1, "left": 1}
+    assert db.get(str(raws[0]))["status"] == "done" and (folder / "PGB27-22-091_1.webp").exists()
+    assert (folder / "Meta" / "PGB27-22-091_1.jpg").exists() and not (folder / "PGB27-22-091_2.webp").exists()
+    got = _json.loads(db.get(str(raws[0]))["result_json"])
+    assert got["status"] == "done" and got["reflections_removed"] == 1 and got["exports"] and got["reflections_to_check"] == 0
+    log = [_json.loads(x) for x in (tmp_path / "logs" / "feedback_log.jsonl").read_text().splitlines()]
+    assert log[-1]["type"] == "touchup" and [c["result"] for c in log[-1]["clicks"]] == ["fixed", "undo", "fixed"]
+    assert log[-1]["marks"][0]["fixed"] is True
+
+    # "Later": closing the pop-up leaves the photo waiting and logs nothing.
+    api.touchup_open(str(raws[1]))
+    api.touchup_close()
+    assert db.get(str(raws[1]))["status"] == "review" and len(log) == 1
+    # Nothing to remove is a fine answer too: it is finished as retouched, and what he left is logged.
+    api.touchup_open(str(raws[1]))
+    assert api.touchup_finish() == {"ok": True, "removed": 0, "left": 0}
+    assert (folder / "PGB27-22-091_2.webp").exists()
+    last = [_json.loads(x) for x in (tmp_path / "logs" / "feedback_log.jsonl").read_text().splitlines()][-1]
+    assert last["marks"][0]["fixed"] is False and last["saved"] is True
+    # "Finish them as they are" sends waiting photos back to be exported without a hold.
+    db.mark_review(str(raws[0]), None, "{}")
+    assert db.requeue_review() == 1 and db.counts() == {"done": 1, "pending": 1}
+    api._finish_now = True
+    assert not api._hold()
