@@ -31,7 +31,7 @@ import cv2
 import numpy as np
 
 from .align import subject_mask
-from .retouch import _disk, _local_mean, _metal, _to_linear, _to_srgb
+from .retouch import _disk, _local_mean, _metal, _metal_lab, _to_linear, _to_srgb
 
 
 def inside_silhouette(product: np.ndarray) -> np.ndarray:
@@ -44,11 +44,21 @@ def inside_silhouette(product: np.ndarray) -> np.ndarray:
     return (outside[1:-1, 1:-1] != 2)
 
 
+def scene_of(bgr: np.ndarray, product: np.ndarray, lcfg: dict) -> dict:
+    """What select_reflection works out from the photo as a whole; computed once when many
+    spots are tried on one photo (a single tap does without: it works on its own patch)."""
+    inside = inside_silhouette(product)
+    lab = cv2.cvtColor(bgr.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    L, metal = _metal_lab(lab, product, lcfg)
+    return {"inside": inside, "dist": cv2.distanceTransform(inside.astype(np.uint8), cv2.DIST_L2, 5), "lab": lab, "L": L,
+            "metal": metal}
+
+
 def select_reflection(bgr: np.ndarray, product: np.ndarray, size_px: float, x: int, y: int,
-                      tcfg: dict, lcfg: dict) -> tuple[np.ndarray | None, str]:
+                      tcfg: dict, lcfg: dict, scene: dict | None = None) -> tuple[np.ndarray | None, str]:
     """(mask, "") for the reflection under the click, or (None, reason)."""
     h, w = product.shape
-    inside = inside_silhouette(product)
+    inside = scene["inside"] if scene else inside_silhouette(product)
     r = round(tcfg["search_radius"] * size_px)
     x0, y0, x1, y1 = max(0, x - r), max(0, y - r), min(w, x + r + 1), min(h, y + r + 1)
     roi = (slice(y0, y1), slice(x0, x1))
@@ -56,7 +66,7 @@ def select_reflection(bgr: np.ndarray, product: np.ndarray, size_px: float, x: i
     if not ins.any():
         return None, "outside"
 
-    L, metal = _metal(bgr[roi], product[roi], lcfg)
+    L, metal = (scene["L"][roi], scene["metal"][roi]) if scene else _metal(bgr[roi], product[roi], lcfg)
     Ls = cv2.GaussianBlur(L, (0, 0), max(1.0, tcfg["smooth"] * size_px))
     lit_px = Ls[(metal > 0.5) & ins]
     if lit_px.size < 50:
@@ -77,7 +87,7 @@ def select_reflection(bgr: np.ndarray, product: np.ndarray, size_px: float, x: i
         return None, "not_dark"
 
     # Never into the dark rim along the outline: that is the edge, not a reflection.
-    dist_out = cv2.distanceTransform(inside.astype(np.uint8), cv2.DIST_L2, 5)[roi]
+    dist_out = (scene["dist"] if scene else cv2.distanceTransform(inside.astype(np.uint8), cv2.DIST_L2, 5))[roi]
     cand = (Ls < dark + tcfg["level"] * (lit - dark)) & (dist_out > tcfg["outline_margin"] * size_px)
     cand[seed] = True
     n, labels = cv2.connectedComponents(cand.astype(np.uint8), connectivity=8)
@@ -87,7 +97,7 @@ def select_reflection(bgr: np.ndarray, product: np.ndarray, size_px: float, x: i
     if (ys.min() == 0 and y0 > 0) or (xs.min() == 0 and x0 > 0) or (ys.max() == region.shape[0] - 1 and y1 < h) \
             or (xs.max() == region.shape[1] - 1 and x1 < w) or max(np.ptp(ys), np.ptp(xs)) > tcfg["max_extent"] * size_px:
         return None, "too_big"
-    lab = cv2.cvtColor(bgr[roi].astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    lab = scene["lab"][roi] if scene else cv2.cvtColor(bgr[roi].astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
     neutral_black = (lab[..., 0] < tcfg["backdrop_L"]) & (np.hypot(lab[..., 1], lab[..., 2]) < tcfg["backdrop_chroma"])
     if neutral_black[region].mean() > tcfg["max_backdrop_share"]:
         return None, "opening"
@@ -193,19 +203,20 @@ def fill_reflection(bgr: np.ndarray, mask: np.ndarray, product: np.ndarray, size
 
 
 def find_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, tcfg: dict, lcfg: dict) -> list[dict]:
-    """Likely black reflections, to be shown for a person to fix with one
-    press: dark islands sitting inside lit gold. Not applied on their own
-    (see the module note: nothing in one photo tells them from eyes or
-    openings for sure). Each: {"mask", "x", "y"} where mask is exactly what
-    a click at (x, y) would fix; features are logged with what the person
-    did, to learn from.
+    """Likely black reflections, to be shown for a person to pick (never applied on their
+    own: see the module note). Each: {"mask", "x", "y", "features"}, where mask is exactly
+    what a tap at (x, y) selects.
 
-    Fitted on Sanal's repaints (2026-12-11, 13 raws): the areas he paints
-    out are dark (core L* <= max_core_L), still gold-tinted at the core
-    (C/L >= min_tint: painted eyes are neutral), not mostly backdrop-black
-    (max_neutral: openings), wide enough (min_width: creases and engraving
-    are thin), clear of the outline (max_outline) and ringed by lit gold
-    (min_lit_ring)."""
+    It tries what a person would: every dark low point of the piece is "tapped" (the same
+    select_reflection), not just one point per dark patch. (0.9.0-0.10.0 took one seed per
+    connected dark area, so a reflection touching other dark areas was lost: on Sanal's 14
+    photos 11 of his 15 repaints were outlined, however loose the settings; tapping the
+    low points gets 13, the other two are not reachable by a tap either.) Spots in an
+    opening (backdrop-black around) or not ringed by lit gold are skipped before the
+    expensive step. What comes out is ranked by how much lit gold rings it (on those 14
+    photos 19 of the 20 real ones are in the top five of a photo) and cut to find.cap.
+    The loose gates only drop the obvious: thin creases, tiny dots, areas mostly black
+    backdrop, shapes on the outline."""
     fc = tcfg["find"]
     if not product.any():
         return []
@@ -214,26 +225,45 @@ def find_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, tcfg:
     pad = round(0.03 * size_px) + 4
     oy, ox = max(0, by - pad), max(0, bx - pad)
     box = (slice(oy, by + bh + pad), slice(ox, bx + bw + pad))
-    lab = cv2.cvtColor(bgr[box].astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    scene = scene_of(bgr, product, lcfg)
+    lab, metal = scene["lab"][box], scene["metal"][box]
     L, C = lab[..., 0], np.hypot(lab[..., 1], lab[..., 2])
-    _, metal = _metal(bgr[box], product[box], lcfg)
     if (metal > 0.5).sum() < 500:
         return []
-    ins = inside_silhouette(product[box])
+    ins = scene["inside"][box]
     lit = float(np.percentile(L[metal > 0.5], 85))
     base = _local_mean(L, (ins & (product[box] > 0)).astype(np.float32), lcfg["tone_blur"] * size_px)
-    dark = (ins & (base < fc["dark_below"] * lit)).astype(np.uint8)
-    dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, _disk(max(1, round(0.003 * size_px))))
-    n, labels, st, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
-    dist_out = cv2.distanceTransform(ins.astype(np.uint8), cv2.DIST_L2, 5)
+
+    # The dark low points: the darkest spot of each neighbourhood, not in an opening, ringed by lit gold.
+    def share(m, frac):
+        k = max(3, round(frac * size_px)) | 1
+        return cv2.blur(m.astype(np.float32), (k, k))
+    in_opening = share((L < 4) & (C < 3), 0.01) >= fc["seed_open"]
+    ringed = share((metal > 0.5) & (L > 0.6 * lit), fc["seed_ring_reach"]) > fc["seed_ring"]
+    low = cv2.erode(np.where(ins, base, 1e9).astype(np.float32), _disk(max(2, round(fc["spacing"] * size_px))))
+    lows = ((base <= low + 1e-6) & ins & (base < fc["dark_below"] * lit) & ~in_opening & ringed).astype(np.uint8)
+    labels = cv2.connectedComponents(lows, connectivity=8)[1]  # a flat low is one spot
+    ys, xs = np.nonzero(labels)
+    order = np.argsort(base[ys, xs])  # darkest first; the first pixel of each spot is its lowest
+    first = np.sort(np.unique(labels[ys[order], xs[order]], return_index=True)[1])[:fc["max_seeds"]]
+    seeds = np.stack([ys[order][first], xs[order][first]], axis=1)
+
+    dist_out = scene["dist"][box]
     rr, er = max(2, round(0.02 * size_px)), max(1, round(0.004 * size_px))
-    found, taken = [], np.zeros(product.shape, bool)
-    for i in np.argsort(-st[:, cv2.CC_STAT_AREA]):
-        if i == 0 or st[i, cv2.CC_STAT_AREA] < (fc["min_size"] * size_px) ** 2:
+    found, taken = [], np.zeros(ins.shape, bool)
+    for sy, sx in seeds:
+        x, y = int(sx + ox), int(sy + oy)
+        if taken[sy, sx]:
             continue
-        x, y, w, h = st[i, :4]
-        sl = (slice(max(0, y - rr), y + h + rr), slice(max(0, x - rr), x + w + rr))
-        reg = labels[sl] == i
+        mask, _ = select_reflection(bgr, product, size_px, x, y, tcfg, lcfg, scene)
+        if mask is None:
+            continue
+        m = mask[box]
+        if (m & taken).sum() > 0.3 * m.sum():
+            continue
+        ys, xs = np.nonzero(m)
+        sl = (slice(max(0, ys.min() - rr), ys.max() + rr + 1), slice(max(0, xs.min() - rr), xs.max() + rr + 1))
+        reg = mask[box][sl]
         ring = (cv2.dilate(reg.astype(np.uint8), _disk(rr)) > 0) & ~reg
         core = cv2.erode(reg.astype(np.uint8), _disk(er)) > 0
         if core.sum() < 20:
@@ -242,19 +272,15 @@ def find_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, tcfg:
         f = {"width": cv2.distanceTransform(reg.astype(np.uint8), cv2.DIST_L2, 5).max() / size_px,
              "core_L": np.median(Ls[core]), "tint": np.median(Cs[core] / np.maximum(Ls[core], 1)),
              "neutral": ((Ls[reg] < 4) & (Cs[reg] < 3)).mean(), "outline": (dist_out[sl][ring] < 0.006 * size_px).mean(),
-             "lit_ring": ((metal[sl][ring] > 0.5) & (Ls[ring] > 0.6 * lit)).mean()}
-        if not (f["width"] >= fc["min_width"] and f["core_L"] <= fc["max_core_L"] and f["tint"] >= fc["min_tint"]
-                and f["neutral"] < fc["max_neutral"] and f["outline"] <= fc["max_outline"]
+             "lit_ring": ((metal[sl][ring] > 0.5) & (Ls[ring] > 0.6 * lit)).mean(), "area": reg.sum() / size_px ** 2}
+        if not (f["width"] >= fc["min_width"] and f["area"] >= fc["min_size"] ** 2 and f["core_L"] <= fc["max_core_L"]
+                and f["tint"] >= fc["min_tint"] and f["neutral"] < fc["max_neutral"] and f["outline"] <= fc["max_outline"]
                 and f["lit_ring"] >= fc["min_lit_ring"]):
             continue
-        sy, sx = np.unravel_index(np.argmin(np.where(reg, base[sl], np.inf)), reg.shape)
-        sx, sy = int(sx + sl[1].start + ox), int(sy + sl[0].start + oy)
-        mask, _ = select_reflection(bgr, product, size_px, sx, sy, tcfg, lcfg)
-        if mask is None or (mask & taken).sum() > 0.3 * mask.sum():
-            continue
-        taken |= mask
-        found.append({"mask": mask, "x": sx, "y": sy, "features": {k: round(float(v), 3) for k, v in f.items()}})
-    return found
+        taken |= m
+        found.append({"mask": mask, "x": x, "y": y, "features": {k: round(float(v), 3) for k, v in f.items()}})
+    found.sort(key=lambda d: -d["features"]["lit_ring"])
+    return found[:fc["cap"]]
 
 
 def product_and_size(image: np.ndarray, cfg: dict, floor_y: int | None, body_height: int) -> tuple[np.ndarray, float]:

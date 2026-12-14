@@ -154,7 +154,7 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
     # Likely black reflections left on the gold: Sanal is shown them, outlined, to pick which to remove.
     product, size = touchup.product_and_size(retouch_result.image, cfg, align_result.floor_y, align_result.body_height)
     marks = touchup.find_reflections(retouch_result.image, product, size, cfg["touchup"], cfg["retouch"]["reflection_lift"])
-    written, label = ([], None) if hold else save_finished(retouch_result.image, path, cfg, folders)
+    written = [] if hold else save_finished(retouch_result.image, path, cfg, folders)
 
     return {
         "status": "review" if hold else "done",
@@ -166,7 +166,6 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
         "reflections_lifted": retouch_result.lifted_share,
         "specks_healed": retouch_result.specks_healed,
         "reflections_to_check": len(marks),
-        "sku_label": label,
         "fidelity_checked": fid is not None,
         "fidelity": None if fid is None else {"matches": fid.good_matches, "ssim": fid.ssim_on_matched_region,
                                               "coverage": fid.coverage},
@@ -174,14 +173,23 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
     }
 
 
-def save_finished(canvas: np.ndarray, path: Path, cfg: dict, folders: dict) -> tuple[list[Path], str | None]:
+def save_finished(canvas: np.ndarray, path: Path, cfg: dict, folders: dict) -> list[Path]:
     """Writes every export size of a finished canvas for the raw at `path`
-    (also used by the reflection touch-up). The SKU label goes on last: the
-    letters are not part of the product."""
-    label = naming.label_sku(path.name, cfg) if cfg["sku_label"]["enabled"] else None
-    if label:
-        canvas = export.add_sku_label(canvas, label, cfg["sku_label"])
-    return export.export_all(canvas, naming.output_stem(path.name, cfg), destination(path, cfg, folders), cfg), label
+    (also used by the reflection touch-up). The SKU is not part of it: it is
+    added afterwards, when wanted (add_sku)."""
+    return export.export_all(canvas, naming.output_stem(path.name, cfg), destination(path, cfg, folders), cfg)
+
+
+def add_sku(path: Path, exports: list[str], cfg: dict, folders: dict) -> list[Path] | str:
+    """Copies of a finished photo's sizes with the SKU under the product, in the
+    label folder beside them. Returns the copies, or why there are none."""
+    label = naming.label_sku(path.name, cfg)
+    if not label:
+        return "There's no SKU in this file name."
+    found = [Path(p) for p in exports if Path(p).exists()]
+    if not found:
+        return "The finished photo isn't there any more."
+    return export.add_sku_to_exports(found, destination(path, cfg, folders), label, cfg) or "Couldn't write the copies."
 
 
 def _route_to_exceptions(path: Path, sku: str | None, reason: str, folders: dict) -> None:

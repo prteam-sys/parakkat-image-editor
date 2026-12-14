@@ -31,8 +31,8 @@ def _natural(p: Path):
 
 def _images(source_dir: Path, cfg: dict, folders: dict) -> list[Path]:
     """Every image under source_dir, minus Finder/zip leftovers and the
-    tool's own output folders (Meta/, Instagram/, or the separate folder)."""
-    ours = {s["folder"].lower() for s in cfg["export_sizes"].values() if s["folder"]}
+    tool's own output folders (Meta/, Instagram/, With SKU/, or the separate folder)."""
+    ours = {s["folder"].lower() for s in cfg["export_sizes"].values() if s["folder"]} | {cfg["sku_label"]["folder"].lower()}
     out_root = Path(folders["output_root"]).expanduser() if cfg["output_location"] == "separate_folder" else None
     found = []
     for p in source_dir.rglob("*"):

@@ -124,7 +124,11 @@ def _metal(bgr: np.ndarray, product: np.ndarray, lcfg: dict):
     """(L*, metal-likeness 0..1) of each pixel's own colour: in the metal hue
     band and clearly tinted for its lightness. Neutral blacks (holes, beads,
     black stones, oxidised silver), enamel and the backdrop score 0."""
-    lab = cv2.cvtColor(bgr.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    return _metal_lab(cv2.cvtColor(bgr.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB), product, lcfg)
+
+
+def _metal_lab(lab: np.ndarray, product: np.ndarray, lcfg: dict):
+    """_metal from a Lab image already made (so a caller that needs the Lab too converts once)."""
     L, C = lab[..., 0], np.hypot(lab[..., 1], lab[..., 2])
     hue = np.degrees(np.arctan2(lab[..., 2], lab[..., 1]))
     h_lo, h_hi = lcfg["metal_hue_deg"]

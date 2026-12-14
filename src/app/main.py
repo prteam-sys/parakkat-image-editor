@@ -30,7 +30,7 @@ if not getattr(sys, "frozen", False):
 from app import __version__, feedback_log  # noqa: E402
 from app.update_checker import check_for_update  # noqa: E402
 from image_engine.naming import GUIDE_HTML  # noqa: E402
-from pipeline.queue import process_one, read_image, run_batch, save_finished  # noqa: E402
+from pipeline.queue import add_sku, destination, process_one, read_image, run_batch, save_finished  # noqa: E402
 from pipeline.state import JobStateDB  # noqa: E402
 from pipeline.watcher import scan_once  # noqa: E402
 
@@ -149,6 +149,7 @@ class Api:
         self._thumbs: dict = {}
         self._touch: dict | None = None  # the photo open in Fix reflections
         self._finish_now = False  # "Finish them as they are": the batch holds no photo for a check
+        self._sku = {"running": False, "done": 0, "total": 0, "made": 0, "left_out": 0}  # Add SKU for all finished photos
         self._reload()
         threading.Thread(target=self._watch_loop, daemon=True).start()
         threading.Thread(target=self._check_update_quietly, daemon=True).start()
@@ -229,7 +230,7 @@ class Api:
             "progress": progress, "last_scan": self._last_scan,
             "folders": {k: self.folders[k] for k in CHOOSABLE_FOLDERS},
             "output_location": self.cfg["output_location"], "watch_folder": self.cfg["watch_folder"],
-            "sku_label": self.cfg["sku_label"]["enabled"], "finish_review": self.cfg["finish_review"]["enabled"],
+            "sku": self._sku, "finish_review": self.cfg["finish_review"]["enabled"],
             "update": self._update,
         }
 
@@ -471,11 +472,11 @@ class Api:
         job = self.db.get(t["path"])
         if job is None or job["status"] != "review":
             return self.touchup_save()
-        written, label = save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
+        written = save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
         self._log_touch()
         removed = sum(t["batch"])
         result = json.loads(job["result_json"] or "{}")
-        result.update(status="done", exports=[str(p) for p in written], sku_label=label, reflections_to_check=0,
+        result.update(status="done", exports=[str(p) for p in written], reflections_to_check=0,
                       reflections_removed=removed)
         self.db.mark_done(t["path"], job["sku"], json.dumps(result))
         self._thumbs.clear()
@@ -624,18 +625,54 @@ class Api:
         return {"path": str(dest), "mb": round(dest.stat().st_size / 1e6, 1)}
 
     # --- folders and options ---
+    def _dialog(self, kind, **kw):
+        """The native picker; (paths, "") or ([], why) so a Mac that refuses it says so instead of doing nothing."""
+        if self.window is None:
+            return [], "The window isn't ready yet."
+        try:
+            import webview
+            return list(self.window.create_file_dialog(getattr(webview.FileDialog, kind), **kw) or []), ""
+        except Exception as e:  # noqa: BLE001 -- a picker that can't open must be reported, not swallowed
+            return [], f"The folder picker couldn't open ({type(e).__name__}: {e})."
+
     def choose_folder(self, kind: str):
-        if kind not in CHOOSABLE_FOLDERS or self.window is None:
+        """Pick a folder. For the photos folder this is the normal way to work: point at where the
+        photos already are (no copying into a set folder), and editing starts right away."""
+        if kind not in CHOOSABLE_FOLDERS:
             return self.get_state()
-        import webview
-        picked = self.window.create_file_dialog(webview.FileDialog.FOLDER, directory=self.folders[kind])
+        picked, why = self._dialog("FOLDER", directory=self.folders[kind])
+        if why:
+            return {**self.get_state(), "error": why}
         if picked:
             save_local({"folders": {kind: picked[0]}})
             self._reload()
             if kind == "incoming_raw":
                 self.db.drop_pending_outside(Path(self.folders["incoming_raw"]))
+                self._paused = False
                 self._scan()
+                self._start_batch()
         return self.get_state()
+
+    def choose_photos(self):
+        """Pick photos from anywhere (no copying them into the photos folder). They are edited in
+        place: finished photos are saved beside each one, or in the separate folder if that is on."""
+        from image_engine.naming import IMAGE_EXTENSIONS
+        from pipeline.queue import finished_photo
+        picked, why = self._dialog("OPEN", directory=self.folders["incoming_raw"], allow_multiple=True,
+                                   file_types=("Photos (*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff)",))
+        if why:
+            return {**self.get_state(), "error": why}
+        new = skipped = 0
+        for p in map(Path, picked):
+            if p.suffix.lower() not in IMAGE_EXTENSIONS or not p.is_file() or finished_photo(p, self.cfg, self.folders):
+                skipped += 1
+                continue
+            job = self.db.get(str(p))
+            new += self.db.enqueue_if_new(str(p)) if job is None else (self.db.retry(str(p)) if job["status"] == "done" else 0)
+        if new:
+            self._paused = False
+            self._start_batch()
+        return {**self.get_state(), "added": new, "skipped": skipped}
 
     def open_folder(self, kind: str):
         if kind in CHOOSABLE_FOLDERS:
@@ -659,10 +696,57 @@ class Api:
         self._reload()
         return self.get_state()
 
-    def set_sku_label(self, on: bool):
-        save_local({"sku_label": {"enabled": bool(on)}})
-        self._reload()
+    # --- the SKU, added after the editing is finished ---
+    def _exports(self, job: dict) -> list[str]:
+        return json.loads(job["result_json"]).get("exports", []) if job and job["result_json"] else []
+
+    def add_sku(self, path: str):
+        """Copies of one finished photo with the SKU under the product (the finished photo itself is not touched)."""
+        job = self.db.get(path)
+        if job is None or job["status"] != "done":
+            return {"ok": False, "why": "This photo isn't finished yet."}
+        r = add_sku(Path(path), self._exports(job), self.cfg, self.folders)
+        if isinstance(r, str):
+            return {"ok": False, "why": r}
+        return {"ok": True, "n": len(r), "folder": str(r[0].parent)}
+
+    def _sku_todo(self) -> list[dict]:
+        """Finished photos with no SKU copy yet and a SKU in their name."""
+        from image_engine import naming
+        todo = []
+        for j in self.db.jobs(("done",), 100000):
+            ex = self._exports(j)
+            if not ex or not naming.label_sku(Path(j["path"]).name, self.cfg):
+                continue
+            try:
+                d = destination(Path(j["path"]), self.cfg, self.folders)
+                copy = d / self.cfg["sku_label"]["folder"] / Path(ex[0]).relative_to(d)
+            except ValueError:  # finished somewhere else (the output location was changed since)
+                continue
+            if not copy.exists():
+                todo.append(j)
+        return todo
+
+    def add_sku_all(self):
+        """SKU copies for every finished photo that has none yet, in the background."""
+        with self._lock:
+            if self._sku["running"]:
+                return self.get_state()
+            todo = self._sku_todo()
+            self._sku = {"running": bool(todo), "done": 0, "total": len(todo), "made": 0, "left_out": 0}
+            if todo:
+                threading.Thread(target=self._sku_run, args=(todo,), daemon=True).start()
         return self.get_state()
+
+    def _sku_run(self, todo: list[dict]):
+        for j in todo:
+            try:
+                r = add_sku(Path(j["path"]), self._exports(j), self.cfg, self.folders)
+            except Exception:  # noqa: BLE001 -- one bad file must not stop the rest
+                r = "failed"
+            self._sku["made" if isinstance(r, list) else "left_out"] += 1
+            self._sku["done"] += 1
+        self._sku["running"] = False
 
     # --- feedback, help, updates ---
     def submit_feedback(self, message: str, sku: str = None):
@@ -706,7 +790,6 @@ def selftest() -> int:
     import webview  # noqa: F401 -- must be importable in the bundle
 
     cfg = load_config()
-    cfg["sku_label"]["enabled"] = True  # proves the label's font loads inside the bundle
     home = Path(tempfile.mkdtemp(prefix="pie-selftest-"))
     cfg["folders"] = {k: str(home / k) for k in cfg["folders"]}
     cfg["folders"]["job_state_db"] = str(home / "state" / "jobs.sqlite3")
@@ -734,6 +817,10 @@ def selftest() -> int:
     first = scan_once(Path(folders["incoming_raw"]), db, cfg, folders, settle_sec=0)
     counts = run_batch(db_path, cfg, folders)
     exports = sorted(str(p.relative_to(shoot)) for p in shoot.rglob("*.*") if p not in raws)
+    # The SKU is added afterwards, as copies in their own folder (proves the label's font loads in the
+    # bundle); the second scan must not take those copies for new photos.
+    lab = add_sku(raws[0], [str(p) for p in shoot.rglob("SELF-1.5_1.*") if p not in raws], cfg, folders)
+    labelled = isinstance(lab, list) and len(lab) == len(cfg["export_sizes"]) and all(p.exists() for p in lab)
     again = scan_once(Path(folders["incoming_raw"]), db, cfg, folders, settle_sec=0)
     # Fix reflections: a black reflection on a gold disc is rebuilt in gold.
     from image_engine import touchup
@@ -752,11 +839,11 @@ def selftest() -> int:
     rv = learn.attach_version(root, raws[0], finished, finished, cfg, __version__)
     reviewed = bool(rv["sanal"]["fill"]) and learn.summary(learn.all_reviews(root), cfg)["reviews"] == 1
     held = process_one(raws[0], cfg, folders, hold=True)["status"] == "review"  # waits for the reflection check
-    ok = (fixed and reviewed and held and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
+    ok = (fixed and reviewed and held and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
           and "IMG_0001 edited.webp" in exports and "SELF-1.5_1.webp" in exports
           and again == {"new": 0, "already_finished": 2, "ignored": 2} and UI_INDEX.exists())
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
-          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} reviews={reviewed} held={held} config={CONFIG_DEFAULT}")
+          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} reviews={reviewed} held={held} sku={labelled} config={CONFIG_DEFAULT}")
     if not ok:
         print(json.dumps(feedback_log.read_recent(Path(folders["logs"])), indent=1))
     return 0 if ok else 1

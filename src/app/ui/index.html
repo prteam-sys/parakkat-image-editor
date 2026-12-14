@@ -62,6 +62,8 @@
   .btn.primary { border: 0; background: linear-gradient(180deg, var(--gold-2), var(--gold)); color: #1b1408; font-weight: 650; box-shadow: 0 6px 18px rgba(217,178,95,.22); }
   .btn.primary:hover { filter: brightness(1.06); }
   .btn.big { padding: 12px 24px; font-size: 15px; border-radius: 12px; }
+  .btn.small { padding: 5px 12px; font-size: 12px; border-radius: 8px; font-weight: 500; }
+  .btn:disabled { opacity: .55; cursor: default; }
   .btn.ghost { background: none; }
   .btn.ok { color: var(--ok); }
   .btn:disabled { opacity: .45; cursor: default; filter: none; }
@@ -257,13 +259,13 @@
       <div class="card">
         <div class="label"><svg width="16" height="16"><use href="#i-folder"/></svg>Photos to edit</div>
         <div class="path selectable" id="src-path">…</div>
-        <div class="hint">Every photo in this folder and its subfolders, whatever it's called. Your folders stay as they are.</div>
+        <div class="hint">Pick the folder your photos are already in: nothing needs to be copied here. Every photo in it and its subfolders is edited, whatever it's called, and the finished photos are saved next to the originals.</div>
         <div class="row">
-          <button class="btn" onclick="chooseFolder('incoming_raw')">Change folder…</button>
+          <button class="btn primary" onclick="chooseFolder('incoming_raw')"><svg width="16" height="16"><use href="#i-folder"/></svg>Choose folder…</button>
+          <button class="btn" onclick="choosePhotos()" title="Pick single photos from any folder">Choose photos…</button>
           <button class="btn ghost" onclick="openFolder('incoming_raw')">Open</button>
         </div>
         <label class="switch"><input type="checkbox" id="watch" onchange="setWatch(this.checked)"> Start new photos automatically</label>
-        <label class="switch"><input type="checkbox" id="sku-label" onchange="setSkuLabel(this.checked)"> Write the SKU under the product</label>
         <label class="switch"><input type="checkbox" id="finish-review" onchange="setFinishReview(this.checked)"> Show me the black reflections to remove before each photo is finished</label>
       </div>
       <div class="card">
@@ -320,7 +322,8 @@
         <ol class="list" id="queue-list"></ol>
       </div>
       <div class="card">
-        <h3>Recently finished <span class="count">· click a photo to compare and review it</span></h3>
+        <h3>Recently finished <span class="count">· click a photo to compare and review it</span>
+          <button class="btn small" id="sku-all" style="float:right" onclick="addSkuAll()" title="Adds the SKU under the product on a copy of each finished photo, in a 'With SKU' folder. The finished photos are not changed.">Add SKU to finished photos</button></h3>
         <div class="gallery" id="gallery"></div>
       </div>
     </div>
@@ -430,6 +433,7 @@
       <h3 id="cmp-title"></h3>
       <div class="spacer"></div>
       <button class="btn" id="cmp-fix" title="Remove a black camera reflection with one click">Fix reflections</button>
+      <button class="btn" id="cmp-sku" title="Adds the SKU under the product on a copy of this photo, in a 'With SKU' folder">Add SKU</button>
       <button class="btn" id="cmp-open">Open photo</button>
       <button class="btn" id="cmp-show">Show in Finder</button>
       <button class="btn ghost" onclick="closeModal()" aria-label="Close">Close</button>
@@ -562,7 +566,7 @@ function render(st) {
   $('#out-path').textContent = shortPath(st.folders.output_root); $('#out-path').title = st.folders.output_root;
   $('#cat-path').textContent = shortPath(st.folders.catalogue_masters); $('#cat-path').title = st.folders.catalogue_masters;
   $('#watch').checked = st.watch_folder;
-  $('#sku-label').checked = st.sku_label;
+  renderSku(st.sku);
   $('#finish-review').checked = st.finish_review;
   document.querySelectorAll('.segmented button').forEach((b) => b.classList.toggle('on', b.dataset.where === st.output_location));
   const sep = st.output_location === 'separate_folder';
@@ -610,7 +614,8 @@ function renderHero(st, pending, working) {
     setRing(0, [h('div', {}, String(pending), h('small', {}, 'waiting'))]);
     title.textContent = st.paused ? 'Paused' : `${plural(pending, 'photo', 'photos')} ready to edit`;
     sub.textContent = st.paused ? `${plural(pending, 'photo is', 'photos are')} waiting in ${folder}.` : `From ${folder}, in folder and name order.`;
-    actions.replaceChildren(h('button', { class: 'btn primary big', onclick: start }, icon('i-play', 18), st.paused ? 'Continue' : 'Start editing'));
+    actions.replaceChildren(h('button', { class: 'btn primary big', onclick: start }, icon('i-play', 18), st.paused ? 'Continue' : 'Start editing'),
+      h('button', { class: 'btn', onclick: () => chooseFolder('incoming_raw') }, icon('i-folder'), 'Choose another folder…'));
     return;
   }
   setRing(1, [icon('i-check', 44)]);
@@ -618,8 +623,10 @@ function renderHero(st, pending, working) {
   const s = st.last_scan;
   sub.textContent = st.watch_folder
     ? `Watching ${folder}: new photos start by themselves.`
-    : `Add photos to ${folder}, then press Check folder.`;
+    : `Choose a folder of photos, or press Check folder to look in ${folder} again.`;
   actions.replaceChildren(
+    h('button', { class: 'btn primary', onclick: () => chooseFolder('incoming_raw') }, icon('i-folder'), 'Choose a folder to edit…'),
+    h('button', { class: 'btn', onclick: choosePhotos }, 'Choose photos…'),
     h('button', { class: 'btn', onclick: checkNow }, icon('i-refresh'), 'Check folder now'),
     h('button', { class: 'btn ghost', onclick: () => openFolder('incoming_raw') }, 'Open folder'),
   );
@@ -695,6 +702,7 @@ async function openCompare(path) {
   $('#cmp-title').textContent = path.split(/[\\/]/).pop();
   for (const id of ['#cmp-before', '#cmp-after']) $(id).replaceWith(h('div', { class: 'ph', id: id.slice(1) }));
   $('#cmp-after-name').textContent = ''; $('#cmp-check').textContent = '';
+  $('#cmp-sku').onclick = () => addSkuOne(path);
   $('#cmp-open').onclick = () => api().open_photo(path, 'finished');
   $('#cmp-show').onclick = () => api().show_in_finder(path, 'finished');
   $('#modal').hidden = false;
@@ -812,7 +820,7 @@ function closeModal() { if (!$('#touch').hidden) touchCancel(); $('#modal').hidd
 // ---------------- fix reflections ----------------
 function setTouchMode(on) {
   $('#touch').hidden = !on; $('.compare').hidden = on; $('#cmp-check').hidden = on; $('#review').hidden = on;
-  for (const id of ['#cmp-fix', '#cmp-open', '#cmp-show']) $(id).hidden = on;
+  for (const id of ['#cmp-fix', '#cmp-sku', '#cmp-open', '#cmp-show']) $(id).hidden = on;
 }
 let touchMarks = 0;
 function drawMarks(marks) {
@@ -992,10 +1000,33 @@ async function checkNow() {
   toast(s.new ? `Found ${plural(s.new, 'new photo', 'new photos')}` : 'No new photos found');
   refresh();
 }
-async function chooseFolder(kind) { const before = state && state.folders[kind]; const r = await api().choose_folder(kind); render(r); if (r.folders[kind] !== before) toast('Folder changed'); refresh(); }
+async function chooseFolder(kind) {
+  const before = state && state.folders[kind]; const r = await api().choose_folder(kind); render(r);
+  if (r.error) return toast(r.error);
+  if (r.folders[kind] !== before) toast(kind === 'incoming_raw' ? 'Folder chosen: editing starts' : 'Folder changed');
+  refresh();
+}
 async function openFolder(kind) { await api().open_folder(kind); }
 async function setWhere(where) { render(await api().set_output_location(where)); toast(where === 'separate_folder' ? 'Finished photos go to one folder' : 'Finished photos go next to the originals'); }
-async function setSkuLabel(on) { render(await api().set_sku_label(on)); toast(on ? 'The SKU from the file name goes under each product' : 'No SKU under the product'); }
+async function choosePhotos() {
+  const r = await api().choose_photos(); render(r);
+  if (r.error) return toast(r.error);
+  if (r.added) toast(`${plural(r.added, 'photo', 'photos')} added` + (r.skipped ? `, ${r.skipped} skipped (already finished)` : ''));
+  else if (r.skipped) toast('Those photos are already finished');
+  refresh();
+}
+async function addSkuAll() { const r = await api().add_sku_all(); render(r); toast(r.sku.total ? 'Adding the SKU…' : 'Every finished photo already has its SKU copy'); }
+async function addSkuOne(path) {
+  const r = await api().add_sku(path);
+  toast(r.ok ? `SKU added: ${r.n} ${r.n === 1 ? 'copy' : 'copies'} in the "With SKU" folder` : r.why);
+}
+function renderSku(k) {
+  const b = $('#sku-all'); if (!b || !k) return;
+  b.disabled = k.running;
+  b.textContent = k.running ? `Adding the SKU… ${k.done}/${k.total}` : 'Add SKU to finished photos';
+  if (!k.running && k.total && renderSku.was) toast(`SKU added to ${k.made} ${k.made === 1 ? 'photo' : 'photos'}` + (k.left_out ? `, ${k.left_out} left out (no SKU in the name)` : ''));
+  renderSku.was = k.running;
+}
 async function setWatch(on) { render(await api().set_watch(on)); toast(on ? 'New photos will start by themselves' : 'Automatic start is off'); }
 async function sendFeedback() {
   const msg = $('#fb-text').value.trim(); if (!msg) return;

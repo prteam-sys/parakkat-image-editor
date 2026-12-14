@@ -377,32 +377,39 @@ def test_label_sku_comes_from_the_file_name():
         assert naming.label_sku(name, CFG) is None, name
 
 
-def test_sku_label_is_written_under_the_product_only_when_switched_on(tmp_path):
-    from pipeline.queue import process_one
+def test_the_sku_is_added_after_editing_as_copies_and_the_finished_photos_stay_clean(tmp_path):
+    from pipeline.queue import add_sku, process_one
 
     raw = tmp_path / "in" / "RAW PGB27-22-091_1.jpg"
     raw.parent.mkdir()
     cv2.imencode(".jpg", make_product_image(rotation_deg=0, shape="idol", background=0))[1].tofile(str(raw))
     folders = {"catalogue_masters": str(tmp_path / "none"), "incoming_raw": str(raw.parent)}
+    result = process_one(raw, CFG, folders)
+    assert result["status"] == "done", result
 
-    def label_zone(cfg):
-        result = process_one(raw, cfg, folders)
-        assert result["status"] == "done", result
-        img = cv2.imread(str(raw.parent / "PGB27-22-091_1.webp"))
+    def zone(img):
         h, w = img.shape[:2]
-        return result, img[int(0.88 * h):int(0.93 * h), int(0.35 * w):int(0.65 * w)]
+        return img[int(0.88 * h):int(0.93 * h), int(0.35 * w):int(0.65 * w)]
 
-    off = json.loads(json.dumps(CFG))
-    result, zone = label_zone(off)
-    assert result["sku_label"] is None and zone.max() < 200
-    on = json.loads(json.dumps(CFG))
-    on["sku_label"]["enabled"] = True
-    result, zone = label_zone(on)
-    assert result["sku_label"] == "PGB27-22-091"
-    white = (zone.min(axis=2) > 230)
+    clean = cv2.imread(str(raw.parent / "PGB27-22-091_1.webp"))
+    assert zone(clean).max() < 200, "editing never writes the SKU"
+    assert not (raw.parent / CFG["sku_label"]["folder"]).exists()
+
+    copies = add_sku(raw, result["exports"], CFG, folders)
+    assert len(copies) == len(CFG["export_sizes"]) and all(c.parent.is_relative_to(raw.parent / CFG["sku_label"]["folder"]) for c in copies)
+    assert np.array_equal(clean, cv2.imread(str(raw.parent / "PGB27-22-091_1.webp"))), "the finished photo is not touched"
+    labelled = cv2.imread(str(raw.parent / CFG["sku_label"]["folder"] / "PGB27-22-091_1.webp"))
+    white = zone(labelled).min(axis=2) > 230
     assert white.sum() > 100, "white letters under the product"
     cols = np.nonzero(white.any(axis=0))[0]
-    assert abs((cols.min() + cols.max()) / 2 - zone.shape[1] / 2) < 0.03 * zone.shape[1], "centred"
+    assert abs((cols.min() + cols.max()) / 2 - white.shape[1] / 2) < 0.03 * white.shape[1], "centred"
+    tall = next(c for c in copies if c.parent.name == "Instagram")  # a taller size: the label is under the product there too
+    h, w = cv2.imread(str(tall)).shape[:2]
+    assert h > w
+    band = cv2.imread(str(tall))[round((h - w) / 2 + 0.88 * w):round((h - w) / 2 + 0.93 * w), int(0.35 * w):int(0.65 * w)]
+    assert (band.min(axis=2) > 230).sum() > 50
+
+    assert add_sku(tmp_path / "in" / "IMG_0001.jpg", result["exports"], CFG, folders) == "There's no SKU in this file name."
 
 
 def _gold_with_reflection(h=900, w=900):
@@ -457,6 +464,6 @@ def test_likely_reflections_are_outlined_but_not_eyes_openings_or_creases():
     tcfg, lcfg = CFG["touchup"], CFG["retouch"]["reflection_lift"]
     found = touchup.find_reflections(img, product, 760, tcfg, lcfg)
     assert len(found) == 1 and found[0]["mask"][refl].mean() > 0.97, "the reflection, whole, and nothing else"
-    assert set(found[0]["features"]) == {"width", "core_L", "tint", "neutral", "outline", "lit_ring"}
+    assert set(found[0]["features"]) == {"width", "core_L", "tint", "neutral", "outline", "lit_ring", "area"}
     m = found[0]["mask"]
     assert touchup.select_reflection(img, product, 760, found[0]["x"], found[0]["y"], tcfg, lcfg)[0].sum() == m.sum(),         "the outline is exactly what a click there fixes"
