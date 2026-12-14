@@ -456,6 +456,24 @@ def test_one_click_fixes_a_black_reflection_in_the_pieces_own_gold():
     assert touchup.select_reflection(img, product, size, 600, 300, tcfg, lcfg) == (None, "not_dark")
 
 
+def test_a_loop_drawn_around_a_black_outlines_the_black_inside_it():
+    from image_engine import touchup
+    img, product, refl, green, hole, gold = _gold_with_reflection()
+    tcfg, lcfg = CFG["touchup"], CFG["retouch"]["reflection_lift"]
+    loop = np.zeros(refl.shape, np.uint8)
+    cv2.fillPoly(loop, [np.array([[285, 285], [352, 285], [352, 475], [285, 475]])], 1)  # loose: gold, the reflection and some enamel
+    mask, why = touchup.select_in_outline(img, product, 760, loop > 0, tcfg, lcfg)
+    assert why == "" and mask[refl].mean() > 0.95, "the whole reflection"
+    assert not mask[green].any() and not (mask & ~(cv2.dilate(refl.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0)).any(), "the black only"
+    gold_only = np.zeros(refl.shape, np.uint8)
+    cv2.fillPoly(gold_only, [np.array([[500, 500], [580, 500], [580, 560], [500, 560]])], 1)
+    assert touchup.select_in_outline(img, product, 760, gold_only > 0, tcfg, lcfg) == (None, "not_dark")
+    opening = np.zeros(refl.shape, np.uint8)
+    cv2.circle(opening, (600, 450), 40, 1, -1)  # a loop over an opening is left alone: backdrop-black is never filled
+    m2, _ = touchup.select_in_outline(img, product, 760, opening > 0, tcfg, lcfg)
+    assert m2 is None or not m2[hole].any()
+
+
 def test_likely_reflections_are_outlined_but_not_eyes_openings_or_creases():
     from image_engine import touchup
     img, product, refl, green, hole, gold = _gold_with_reflection()

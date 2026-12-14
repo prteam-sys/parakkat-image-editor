@@ -110,6 +110,48 @@ def select_reflection(bgr: np.ndarray, product: np.ndarray, size_px: float, x: i
     return out, ""
 
 
+def select_in_outline(bgr: np.ndarray, product: np.ndarray, size_px: float, outline: np.ndarray,
+                      tcfg: dict, lcfg: dict) -> tuple[np.ndarray | None, str]:
+    """(mask, "") for the black shape inside a loop the person drew around it, or (None, reason).
+    For what a tap cannot get (a shape that runs on, or joins other dark areas): the person
+    says where, the tool finds the black inside the loop, as dark as its darkest part and
+    up to 0.6 of the way to the lit gold around the loop, never the backdrop-black of an
+    opening and never the outline rim."""
+    h, w = product.shape
+    ys, xs = np.nonzero(outline)
+    if not ys.size:
+        return None, "too_small"
+    m = round((tcfg["context"] + tcfg["fringe"]) * size_px) + 2
+    y0, y1, x0, x1 = max(0, ys.min() - m), min(h, ys.max() + m + 1), max(0, xs.min() - m), min(w, xs.max() + m + 1)
+    roi = (slice(y0, y1), slice(x0, x1))
+    inside = inside_silhouette(product)
+    ins, loop = inside[roi], outline[roi]
+    dist_out = cv2.distanceTransform(inside.astype(np.uint8), cv2.DIST_L2, 5)[roi]
+    lab = cv2.cvtColor(bgr[roi].astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    L, metal = lab[..., 0], _metal_lab(lab, product[roi], lcfg)[1]
+    Ls = cv2.GaussianBlur(L, (0, 0), max(1.0, tcfg["smooth"] * size_px))
+    region = loop & ins & (dist_out > tcfg["outline_margin"] * size_px)
+    if region.sum() < (0.004 * size_px) ** 2:
+        return None, "too_small"
+    ring = (cv2.dilate(loop.astype(np.uint8), _disk(max(1, round(tcfg["context"] * size_px)))) > 0) & ~loop & ins & (metal > 0.5)
+    if ring.sum() < 50:
+        return None, "no_metal"
+    lit = float(np.percentile(Ls[ring], tcfg["lit_percentile"]))
+    dark = float(np.percentile(Ls[region], 5))
+    if dark > tcfg["drawn_max_dark_vs_lit"] * lit:
+        return None, "not_dark"
+    neutral_black = (L < tcfg["backdrop_L"]) & (np.hypot(lab[..., 1], lab[..., 2]) < tcfg["backdrop_chroma"])
+    cand = region & (Ls < dark + tcfg["drawn_level"] * (lit - dark)) & ~neutral_black
+    if cand.sum() < (0.003 * size_px) ** 2:
+        return None, "too_small"
+    grow = max(1, round(tcfg["fringe"] * size_px))
+    near = cv2.dilate(loop.astype(np.uint8), _disk(grow)) > 0
+    edge = (cv2.dilate(cand.astype(np.uint8), _disk(grow)) > 0) & ins & near & (Ls < tcfg["fringe_level"] * lit) & ~neutral_black
+    out = np.zeros((h, w), bool)
+    out[roi] = cand | edge
+    return out, ""
+
+
 def _pushpull(v: np.ndarray, known: np.ndarray) -> np.ndarray:
     """Scattered-data fill: unknown pixels take the pyramid average of the
     known ones around them (initial guess for the membrane)."""

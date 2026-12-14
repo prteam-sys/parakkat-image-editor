@@ -110,8 +110,9 @@ Needed once per new version (the app is unsigned by choice). On macOS 14
 and older, right-click the app → **Open** also works.
 
 Sanal points the app at the folder he already keeps the Neuroviz photos in
-(Edit photos → Change folder). It edits every photo in it, subfolders
-included, in folder-then-name order, and saves the finished photos beside
+(Edit photos → Choose folder, which also starts the editing; *Choose photos*
+takes single files from anywhere, so nothing is copied into a set folder).
+It edits every photo in it, subfolders included, in folder-then-name order, and saves the finished photos beside
 the originals (or in one separate folder that copies his subfolders). It
 keeps its own state in `~/ParakkatImageEditor/` (job database, logs, a copy
 of each Needs-your-eyes photo). Settings tuned on that Mac go
@@ -184,7 +185,15 @@ photo of the same shot, named as he already names them
 (`PGB27-22-091.jpg`, or the design code `PGB27.jpg`) counts as shot 1. See
 `src/image_engine/naming.py`'s `GUIDE_HTML` for the full in-app text.
 
-## Black reflections (0.9.0, pop-up in 0.10.0)
+## The SKU label (separate step since 0.11.0)
+
+Finished photos never carry the SKU. *Add SKU* (on a photo's compare view)
+or *Add SKU to finished photos* writes a copy of each size with the SKU under
+the product into a `With SKU` folder beside the finished photos
+(`pipeline.queue.add_sku`, `export.add_sku_to_exports`, settings `sku_label`);
+the scanner skips that folder, and the finished photos are not touched.
+
+## Black reflections (0.9.0, pop-up in 0.10.0, finder and loop in 0.11.0)
 
 Big black camera reflections on polished gold are found, not fixed, by the
 tool (`touchup.find_reflections`, settings `touchup.find`). Since 0.10.0 a
@@ -193,7 +202,13 @@ seen it in a pop-up: the likely ones are outlined, he taps the ones to remove
 (or taps a black the tool missed, which is outlined for him), and only then
 every size is written (`finish_review.enabled`; *Finish them as they are*
 skips the check). In *Fix reflections* on a finished photo one click still
-fixes each. On Sanal's own edits, 2 in 5 outlines were areas he painted
+fixes each. Since 0.11.0 the finder tries every dark low point the way a
+tap would (it used to take one point per dark patch and lost reflections that
+touch other dark areas), ranks the outlines by how much lit gold rings them
+and shows the top six; a black it still misses can be tapped, or outlined by
+dragging a loop round it (`touchup.select_in_outline`). A photo waiting for
+its check keeps its retouched picture and outlines (`pipeline/held.py`), so
+the pop-up opens at once. On Sanal's own edits, 2 in 5 outlines were areas he painted
 out and the rest were designed darks (cut-outs, crevices), so a person
 decides. His fixes and the outlines he leaves are logged, and *Reviews &
 learning* tunes how much the tool outlines (`touchup.find.dark_below`).

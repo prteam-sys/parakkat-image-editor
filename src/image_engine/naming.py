@@ -143,9 +143,10 @@ def is_valid(name: str, cfg: dict) -> bool:
 GUIDE_HTML = """
 <h2>How the tool works</h2>
 <ol>
-  <li><b>Pick your folder.</b> On <i>Edit photos</i>, press <i>Change</i> next to
-  "Photos to edit" and choose the folder where you keep the Neuroviz photos.
-  Subfolders are included, so keep your folders exactly as you like them.</li>
+  <li><b>Pick your folder.</b> On <i>Edit photos</i>, press <i>Choose folder</i> and
+  pick the folder the photos are already in: nothing needs to be copied anywhere,
+  and editing starts at once. Subfolders are included, so keep your folders exactly
+  as you like them. A few photos from different places? Press <i>Choose photos</i>.</li>
   <li><b>It edits every photo</b>, folder by folder, in name order, whatever the
   photos are called. A photo whose finished version is already there is left
   alone.</li>
@@ -186,7 +187,9 @@ black shape on polished gold): after the tool retouches a photo, a window opens 
 the photo and the black patches it thinks are reflections outlined in
 <b>pink</b>. <b>Tap an outline to pick it</b> (it turns red); each picked one is rebuilt
 in the piece's own gold, keeping a soft shadow so it still looks polished. If you see
-a black patch it didn't outline, tap it and it is outlined for you. Then press the
+a black patch it didn't outline, tap it and it is outlined for you; if a tap can't
+get it, <b>hold and drag a loop all the way round it</b> and let go: the black inside
+the loop is outlined for you. Then press the
 big button: the photo is finished and every size is saved. <i>Show without them</i>
 previews the removal first and <i>Undo</i> takes it back. <i>Later</i> closes the
 window and the photos wait for you on the Home page (<i>Check them now</i>, or
@@ -195,11 +198,14 @@ opening, a crease, an eye): pick only real reflections. The tool learns from wha
 you pick and what you leave. Openings, the outline and shading are left alone even
 if tapped. To skip the window, switch off <i>Show me the black reflections</i> in
 Settings; you can still fix a finished photo with <i>Fix reflections</i>.</p>
-<p><b>SKU under the product (optional).</b> Turn on <i>Write the SKU under the
-product</i> to print it in small white letters below the piece, the way the
-catalogue photos have it. The SKU is read from the file name
-(<code>RAW PGB21-26-091_1.webp</code> &rarr; PGB21-26-091); a photo whose name has
-no SKU gets no label.</p>
+<p><b>SKU under the product (when you need it).</b> The finished photos never have
+it, so they are ready as they are. When you want it, press <i>Add SKU</i> on a
+photo (open it from <i>Recently finished</i>), or <i>Add SKU to finished photos</i>
+for all of them. A copy of each size, with the SKU in small white letters below the
+piece as on the catalogue photos, goes into a <code>With SKU</code> folder next to
+the finished photos; the finished photos themselves are not changed. The SKU is read
+from the file name (<code>RAW PGB21-26-091_1.webp</code> &rarr; PGB21-26-091); a photo
+whose name has no SKU gets no copy.</p>
 <p>Antique or oxidised pieces, where dark recesses are part of the finish: check
 the first few results, and tell us in <i>Feedback</i> if a finish was lightened.</p>
 

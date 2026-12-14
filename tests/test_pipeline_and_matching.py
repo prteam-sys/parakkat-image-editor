@@ -296,7 +296,8 @@ def test_photo_waits_for_sanals_check_then_is_finished_with_what_he_picked(tmp_p
     for raw in raws:
         cv2.imwrite(str(raw), cv2.copyMakeBorder(img, 150, 150, 350, 350, cv2.BORDER_CONSTANT, value=0))
     cfg = _json.loads((ROOT / "config" / "settings.default.json").read_text())
-    folders = {"catalogue_masters": str(tmp_path / "none"), "incoming_raw": str(folder), "logs": str(tmp_path / "logs")}
+    folders = {"catalogue_masters": str(tmp_path / "none"), "incoming_raw": str(folder), "logs": str(tmp_path / "logs"),
+               "held": str(tmp_path / "held")}
     db = JobStateDB(tmp_path / "jobs.sqlite3")
     for raw in raws:
         db.enqueue_if_new(str(raw))
@@ -310,14 +311,24 @@ def test_photo_waits_for_sanals_check_then_is_finished_with_what_he_picked(tmp_p
     api.cfg, api.folders, api.db, api._thumbs, api._touch, api._finish_now = cfg, folders, db, {}, None, False
     assert api._hold() and api.list_jobs()["waiting"][0]["name"] == raws[0].name
 
+    from pipeline import held
+    kept = held.load(tmp_path / "held", raws[0])
+    assert kept is not None and len(kept[3]) == 1, "what the worker found is kept for the pop-up"
     first = api.touchup_open(str(raws[0]))
     assert first["held"] and first["left"] == 2 and len(first["cands"]) == 1 and first["cands"][0]["auto"]
+    assert (api._touch["found"][0]["mask"] == kept[3][0]["mask"]).all(), "opened from the kept outlines, not recomputed"
     cid = first["cands"][0]["id"]
     x0, y0, side = api._touch["crop"]
     f = api._touch["found"][cid]
     fx, fy = (f["x"] - x0) / side, (f["y"] - y0) / side
     assert api.touchup_probe(fx, fy)["id"] == cid and len(api._touch["found"]) == 1, "tapping an outlined one picks that one"
     assert api.touchup_probe(0.02, 0.02)["ok"] is False, "a tap on the backdrop says why"
+    ys, xs = np.nonzero(f["mask"])
+    lo, hi = [(a - x0) / side for a in (xs.min() - 12, ys.min() - 12)], [(a - x0) / side for a in (xs.max() + 12, ys.max() + 12)]
+    loop = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]]
+    assert api.touchup_outline(loop)["id"] == cid, "a loop round an outlined one picks that one"
+    assert api.touchup_outline([[0.02, 0.02], [0.05, 0.02], [0.05, 0.05]])["ok"] is False, "a loop on the backdrop says why"
+    assert api.touchup_outline([[0.5, 0.5]])["ok"] is False and len(api._touch["found"]) == 1
     assert api.touchup_remove([99])["ok"] is False
 
     r = api.touchup_remove([cid])
@@ -327,6 +338,7 @@ def test_photo_waits_for_sanals_check_then_is_finished_with_what_he_picked(tmp_p
     done = api.touchup_finish()
     assert done == {"ok": True, "removed": 1, "left": 1}
     assert db.get(str(raws[0]))["status"] == "done" and (folder / "PGB27-22-091_1.webp").exists()
+    assert held.load(tmp_path / "held", raws[0]) is None, "the kept copy goes when the photo is finished"
     assert (folder / "Meta" / "PGB27-22-091_1.jpg").exists() and not (folder / "PGB27-22-091_2.webp").exists()
     got = _json.loads(db.get(str(raws[0]))["result_json"])
     assert got["status"] == "done" and got["reflections_removed"] == 1 and got["exports"] and got["reflections_to_check"] == 0
@@ -349,3 +361,83 @@ def test_photo_waits_for_sanals_check_then_is_finished_with_what_he_picked(tmp_p
     assert db.requeue_review() == 1 and db.counts() == {"done": 1, "pending": 1}
     api._finish_now = True
     assert not api._hold()
+
+
+def test_folder_and_photo_pickers_and_the_sku_step(tmp_path, monkeypatch):
+    """0.11.0: Sanal picks the folder (or single photos) instead of copying files into a set folder, and the
+    SKU is added afterwards as copies, for one photo or for every finished one."""
+    import json as _json
+    import threading
+    import time
+    import numpy as np
+    from app import main
+    from image_engine import export
+
+    cfg0 = _json.loads((ROOT / "config" / "settings.default.json").read_text())
+    home = tmp_path / "home"
+    folders = {k: str(home / k) for k in cfg0["folders"]}
+    folders["job_state_db"] = str(home / "state" / "jobs.sqlite3")
+    local = tmp_path / "settings.local.json"
+    local.write_text(_json.dumps({"folders": folders}))
+    monkeypatch.setattr(main, "CONFIG_LOCAL", local)  # never the real settings of this machine
+
+    api = main.Api.__new__(main.Api)
+    api._lock, api._batch, api._stop, api._paused, api._finish_now = threading.Lock(), None, threading.Event(), True, False
+    api._sku, api._thumbs, api._touch, api._update = {"running": False, "done": 0, "total": 0, "made": 0, "left_out": 0}, {}, None, None
+    api._last_scan = {"new": 0, "already_finished": 0, "ignored": 0, "at": 0.0}
+    api._reload()
+    started = []
+    api._start_batch = lambda finish_now=False: started.append(1) or True
+
+    class Window:
+        def __init__(self, picks):
+            self.picks = picks
+
+        def create_file_dialog(self, kind, **kw):
+            if isinstance(self.picks, Exception):
+                raise self.picks
+            return self.picks
+
+    # The folder picker: the chosen folder becomes the photos folder, is remembered, and editing starts.
+    shoot = tmp_path / "Shoot 7"
+    shoot.mkdir()
+    img = np.full((200, 200, 3), (40, 170, 215), np.uint8)
+    cv2.imwrite(str(shoot / "RAW PGB27-22-091_1.jpg"), img)
+    api.window = Window([str(shoot)])
+    st = api.choose_folder("incoming_raw")
+    assert st["folders"]["incoming_raw"] == str(shoot) and started == [1] and api._paused is False
+    assert _json.loads(local.read_text())["folders"]["incoming_raw"] == str(shoot)
+    api.window = Window(RuntimeError("no dialog on this Mac"))
+    assert "couldn't open" in api.choose_folder("incoming_raw")["error"], "a picker that can't open says so"
+    api.window = Window([])
+    assert "error" not in api.choose_folder("incoming_raw"), "cancelling is not an error"
+
+    # Single photos from anywhere are queued in place; names, non-photos and already-finished ones are told apart.
+    other = tmp_path / "Elsewhere"
+    other.mkdir()
+    cv2.imwrite(str(other / "IMG_1.jpg"), img)
+    cv2.imwrite(str(other / "RAW PSR1-22-091_1.jpg"), img)
+    cv2.imwrite(str(other / "PSR1-22-091_1.webp"), img)  # its finished photo is already there
+    (other / "notes.txt").write_text("x")
+    api.window = Window([str(other / n) for n in ("IMG_1.jpg", "RAW PSR1-22-091_1.jpg", "notes.txt")])
+    got = api.choose_photos()
+    assert (got["added"], got["skipped"]) == (1, 2) and api.db.counts() == {"pending": 1}
+
+    # The SKU step: finished photos stay clean; copies go in "With SKU"; running it twice makes no new copies.
+    api.db.mark_done(str(other / "IMG_1.jpg"), None, _json.dumps({"exports": []}))
+    raw = shoot / "RAW PGB27-22-091_1.jpg"
+    written = export.export_all(img, "PGB27-22-091_1", shoot, api.cfg)
+    api.db.enqueue_if_new(str(raw))
+    api.db.mark_done(str(raw), "PGB27-22-091", _json.dumps({"exports": [str(p) for p in written]}))
+    one = api.add_sku(str(raw))
+    assert one["ok"] and one["n"] == len(written) and (shoot / "With SKU" / "PGB27-22-091_1.webp").exists()
+    assert api.add_sku(str(other / "IMG_1.jpg"))["ok"] is False, "no SKU in the name, no copy"
+    import shutil
+    shutil.rmtree(shoot / "With SKU")
+    api.add_sku_all()
+    for _ in range(100):
+        if not api._sku["running"]:
+            break
+        time.sleep(0.1)
+    assert api._sku["made"] == 1 and (shoot / "With SKU" / "Meta" / "PGB27-22-091_1.jpg").exists()
+    assert api.add_sku_all()["sku"]["total"] == 0, "everything already has its copy"

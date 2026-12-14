@@ -21,6 +21,7 @@
     "library_final": "~/ParakkatImageEditor/library/final",
     "logs": "~/ParakkatImageEditor/logs",
     "reviews": "~/ParakkatImageEditor/reviews",
+    "held": "~/ParakkatImageEditor/.held",
     "job_state_db": "~/ParakkatImageEditor/.state/jobs.sqlite3"
   },
   "alignment": {
@@ -164,6 +165,8 @@
     "max_backdrop_share": 0.5,
     "fringe": 0.004,
     "fringe_level": 0.85,
+    "drawn_level": 0.6,
+    "drawn_max_dark_vs_lit": 0.6,
     "context": 0.03,
     "tone_blur": 0.01,
     "grain": 0.5,

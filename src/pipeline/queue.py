@@ -33,6 +33,7 @@ from PIL import Image, ImageCms
 
 from app import feedback_log
 from image_engine import align, retouch, export, fidelity, naming, touchup
+from pipeline import held
 from pipeline.state import JobStateDB
 
 
@@ -154,6 +155,8 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
     # Likely black reflections left on the gold: Sanal is shown them, outlined, to pick which to remove.
     product, size = touchup.product_and_size(retouch_result.image, cfg, align_result.floor_y, align_result.body_height)
     marks = touchup.find_reflections(retouch_result.image, product, size, cfg["touchup"], cfg["retouch"]["reflection_lift"])
+    if hold and folders.get("held"):  # the pop-up opens from this, without redoing the edit
+        held.save(Path(folders["held"]).expanduser(), path, retouch_result.image, product, size, marks)
     written = [] if hold else save_finished(retouch_result.image, path, cfg, folders)
 
     return {

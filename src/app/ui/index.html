@@ -156,6 +156,8 @@
   .rvp-fig { position: relative; margin: 0; background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; cursor: crosshair; user-select: none; -webkit-user-select: none; }
   .rvp-fig img { display: block; width: 100%; aspect-ratio: 1; }
   .rvp-fig svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .rvp-fig { touch-action: none; }
+  #rvp-svg polyline { vector-effect: non-scaling-stroke; fill: rgba(255, 255, 255, .12); stroke: #fff; stroke-width: 3px; stroke-dasharray: 8 6; stroke-linejoin: round; }
   .rvp-fig.busy { cursor: progress; }
   .rvp-fig.busy img { opacity: .8; }
   #rvp-svg polygon { vector-effect: non-scaling-stroke; stroke-linejoin: round; }
@@ -480,7 +482,7 @@
       <button class="btn ghost" onclick="rvLater()" title="Close this: the photos stay waiting for you">Later</button>
     </header>
     <div class="rvp-grid">
-      <figure class="rvp-fig" id="rvp-fig" onclick="rvTap(event)">
+      <figure class="rvp-fig" id="rvp-fig" onpointerdown="rvDown(event)" onpointermove="rvMove(event)" onpointerup="rvUp(event)" onpointercancel="rvCancel(event)">
         <img id="rvp-img" alt="The retouched photo: tap a black reflection">
         <svg id="rvp-svg" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
         <div id="rvp-badges"></div>
@@ -488,7 +490,7 @@
       <aside class="rvp-side">
         <p>The <b style="color:#ff2bd6">pink outlines</b> are black patches that may be camera reflections.
           <b>Tap an outline to pick it</b>: it turns red and is removed. Leave the ones that are not reflections (an eye, an opening).</p>
-        <p>Missed one? <b>Tap the black patch</b> itself and it is outlined for you.</p>
+        <p>Missed one? <b>Tap the black patch</b> and it is outlined for you. If a tap can't get it, <b>drag a loop around it</b> (hold and draw, then let go).</p>
         <div id="rvp-list"></div>
         <label class="switch"><input type="checkbox" id="rvp-hide" onchange="rvDraw()"> Hide the outlines</label>
         <p class="muted" style="margin-top:12px">Nothing is saved until you press the button below.</p>
@@ -863,7 +865,10 @@ async function touchSave() {
   openCompare(cmpPath); refresh();
 }
 function touchCancel() { api().touchup_close(); setTouchMode(false); refresh(); }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (rv.open) rvLater(); else closeModal(); } });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { if (rv.open) rvLater(); else closeModal(); }
+  else if (e.key === 'Enter' && rv.open && !rv.busy && !$('#rvp-finish').disabled && !/^(TEXTAREA|INPUT|BUTTON)$/.test(e.target.tagName)) rvFinish();
+});
 
 // ---------------- check the black reflections before a photo is finished ----------------
 const rv = { open: false, later: false, busy: false, cands: [], sel: new Set(), fixes: 0, done: 0, count: 0 };
@@ -902,7 +907,7 @@ async function rvNext() {
 function rvState(msg) {
   const n = rv.sel.size;
   $('#rvp-msg').textContent = msg ?? (!rv.cands.length
-    ? "I can't see an obvious black reflection. If you see one, tap it."
+    ? "I can't see an obvious black reflection. If you see one, tap it or drag a loop around it."
     : n ? `${plural(n, 'black is', 'blacks are')} picked for removal.` : `${plural(rv.cands.length, 'outline', 'outlines')}: tap the ones to remove.`);
 }
 function polyDist(pts, x, y) {
@@ -940,15 +945,42 @@ function rvDraw() {
   $('#rvp-preview').disabled = rv.busy || !n; $('#rvp-undo').disabled = rv.busy || !rv.fixes;
 }
 function rvToggle(id) { rv.sel.has(id) ? rv.sel.delete(id) : rv.sel.add(id); rvDraw(); rvState(); }
-async function rvTap(e) {
-  const img = $('#rvp-img');
-  if (rv.busy || !img.getAttribute('src')) return;
-  const b = img.getBoundingClientRect(), x = (e.clientX - b.left) / b.width, y = (e.clientY - b.top) / b.height;
+const lasso = { id: null, pts: [], moved: false };  // a drag round a black = a loop; no drag = a tap
+const rvAt = (e) => { const b = $('#rvp-img').getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height]; };
+function rvDown(e) {
+  if (rv.busy || !$('#rvp-img').getAttribute('src') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  lasso.id = e.pointerId; lasso.pts = [rvAt(e)]; lasso.moved = false;
+  try { $('#rvp-fig').setPointerCapture(e.pointerId); } catch (err) { /* a pointer that is already gone */ }
+}
+function rvMove(e) {
+  if (lasso.id !== e.pointerId) return;
+  const p = rvAt(e), a = lasso.pts[0];
+  if (!lasso.moved && Math.hypot(p[0] - a[0], p[1] - a[1]) < 0.015) return;  // still a tap
+  lasso.moved = true; lasso.pts.push(p);
+  rvDraw();
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  line.setAttribute('points', lasso.pts.map((q) => q.join(',')).join(' '));
+  $('#rvp-svg').append(line);
+}
+function rvCancel(e) { if (lasso.id === e.pointerId) { lasso.id = null; lasso.pts = []; rvDraw(); } }
+async function rvUp(e) {
+  if (lasso.id !== e.pointerId) return;
+  const pts = lasso.pts, moved = lasso.moved; lasso.id = null; lasso.pts = [];
+  if (!moved) return rvTap(rvAt(e));
+  rvDraw();
+  if (pts.length < 8) return rvState('Drag a loop all the way round the black, then let go.');
+  await rvPoint(() => api().touchup_outline(pts), 'Looking inside your loop…');
+}
+async function rvTap([x, y]) {
+  if (rv.busy) return;
   const hit = $('#rvp-hide').checked ? null : rvHit(x, y);
   if (hit) return rvToggle(hit.id);
-  rv.busy = true; $('#rvp-fig').classList.add('busy'); rvState('Looking at that spot…');
+  await rvPoint(() => api().touchup_probe(x, y), 'Looking at that spot…');
+}
+async function rvPoint(ask, msg) {  // a black Sanal pointed at: outlined and picked, or why not
+  rv.busy = true; $('#rvp-fig').classList.add('busy'); rvState(msg);
   try {
-    const r = await api().touchup_probe(x, y);
+    const r = await ask();
     if (r.cands) rv.cands = r.cands;
     if (r.ok) { rv.sel.add(r.id); rvDraw(); rvState('Outlined and picked. Tap it again to un-pick.'); } else { rvDraw(); rvState(r.why); }
   } finally { rv.busy = false; $('#rvp-fig').classList.remove('busy'); rvDraw(); }

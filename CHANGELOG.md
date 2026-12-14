@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.11.0 — more black reflections found, SKU as a later step, pick the folder (2026-12-14)
+
+Feedback from Sanal (relayed): the tool recognises some black reflections but
+many that need removing are missed; the SKU should come after the editing,
+when needed; there was no way to pick a folder, so he copied files into the
+set folder, which is slow.
+
+- **A better finder.** The cause of the misses was how candidates were made:
+  one seed per connected dark patch, so a reflection touching other dark
+  areas was lost, however loose the settings (on Sanal's 14 raws, 11 of his 15
+  repaints were outlined at best; looser settings even outlined fewer). Now every
+  dark low point of the piece is tried the way a tap would be (opening-black and
+  no-lit-gold-nearby spots are skipped first), ranked by how much lit gold rings
+  the shape, and the top six are shown (`touchup.find.cap`): **13 of 15 repaints
+  outlined** (the other two cannot be got by a tap either), 20 of the real
+  reflections shown against 13 before, 19 of those 20 within the top five of a
+  photo. About 4.5 outlines a photo; the finder takes ~1.5 s a photo (was 0.5).
+  `touchup.find.dark_below` is 0.9 (the learning tab still moves it, range 0.5-1).
+- **Drag a loop round a black the tap cannot get.** In the pop-up, hold and
+  drag round a black: the black inside the loop is outlined and picked
+  (`touchup.select_in_outline`; never the backdrop-black of an opening or the
+  outline rim). A tap that fails now says to draw a loop.
+- **The pop-up opens at once.** The worker keeps the retouched picture and
+  outlines of a waiting photo (`pipeline/held.py`, `~/ParakkatImageEditor/.held`),
+  so opening no longer redoes the edit (about 2.5 s). Enter finishes the photo.
+- **The SKU is a separate step.** Editing never writes it (the Settings switch is
+  gone). *Add SKU* on a finished photo, or *Add SKU to finished photos* for all,
+  writes copies with the label into a `With SKU` folder next to them; the finished
+  photos are not touched, and the label sits under the product in every size,
+  Instagram included.
+- **Pick the folder on the Home page.** *Choose folder…* (editing starts at
+  once) and *Choose photos…* (single photos from anywhere, edited in place), next
+  to the status, so nothing needs copying into a set folder. A picker that cannot
+  open now says so instead of doing nothing.
+
 ## 0.10.0 — the black reflections are shown to Sanal before a photo is finished (2026-12-12)
 
 Sanal said the black reflections were not being outlined, or he could not make

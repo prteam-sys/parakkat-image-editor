@@ -30,6 +30,7 @@ if not getattr(sys, "frozen", False):
 from app import __version__, feedback_log  # noqa: E402
 from app.update_checker import check_for_update  # noqa: E402
 from image_engine.naming import GUIDE_HTML  # noqa: E402
+from pipeline import held
 from pipeline.queue import add_sku, destination, process_one, read_image, run_batch, save_finished  # noqa: E402
 from pipeline.state import JobStateDB  # noqa: E402
 from pipeline.watcher import scan_once  # noqa: E402
@@ -311,36 +312,48 @@ class Api:
 
     # --- one-click reflection fix ---
     _TOUCH_WHY = {
-        "not_dark": "That spot isn't a black reflection. Click right inside the black shape.",
-        "too_big": "That dark area runs on too far to be a reflection (shading or the edge). Left as it is.",
+        "not_dark": "That spot isn't a black reflection. Click right inside the black shape, or drag a loop around it.",
+        "too_big": "A tap can't tell where that dark area ends (it runs on, or joins other dark areas). Drag a loop around the black instead.",
+        "too_small": "That loop is too small, or has no black inside it. Draw it a little wider around the black.",
         "opening": "That's an opening: the backdrop shows through. Left as it is.",
         "outside": "That's outside the product.",
         "no_metal": "There's no gold around that spot to rebuild it from.",
     }
 
     def touchup_open(self, path: str):
-        """Re-renders the finished photo (before its label) for touch-up."""
+        """The photo for touch-up: a photo waiting for its check opens from what the worker kept
+        (at once); otherwise it is re-rendered (the finished photo, before its label)."""
         import cv2
         from image_engine import align, naming, retouch, touchup
         job = self.db.get(path)
-        img = read_image(Path(path)) if job is not None and job["status"] in ("done", "review") else None
-        if img is None:
+        if job is None or job["status"] not in ("done", "review"):
             return {"ok": False, "why": "This photo isn't finished yet."}
-        a = align.align_and_crop(img, self.cfg, naming.label_sku(Path(path).name, self.cfg))
-        r = retouch.smooth_reflections(a.image, self.cfg, a.floor_y, a.body_height)
-        product, size = touchup.product_and_size(r.image, self.cfg, a.floor_y, a.body_height)
-        found = touchup.find_reflections(r.image, product, size, self.cfg["touchup"], self.cfg["retouch"]["reflection_lift"])
+        kept = held.load(self._held_dir(), Path(path)) if job["status"] == "review" and self._held_dir() else None
+        if kept:
+            canvas, product, size, found = kept
+        else:
+            img = read_image(Path(path))
+            if img is None:
+                return {"ok": False, "why": "Couldn't open this photo."}
+            a = align.align_and_crop(img, self.cfg, naming.label_sku(Path(path).name, self.cfg))
+            r = retouch.smooth_reflections(a.image, self.cfg, a.floor_y, a.body_height)
+            canvas = r.image
+            product, size = touchup.product_and_size(canvas, self.cfg, a.floor_y, a.body_height)
+            found = touchup.find_reflections(canvas, product, size, self.cfg["touchup"], self.cfg["retouch"]["reflection_lift"])
         x, y, w, h = cv2.boundingRect(product)
         # Shown cropped square around the piece, so small reflections are easy to hit.
         H, W = product.shape
         side = min(W, H, round(max(w, h) * 1.1))
         x0 = min(max(0, x + w // 2 - side // 2), W - side)
         y0 = min(max(0, y + h // 2 - side // 2), H - side)
-        self._touch = {"path": path, "stack": [r.image], "product": product, "crop": (x0, y0, side),
+        self._touch = {"path": path, "stack": [canvas], "product": product, "crop": (x0, y0, side),
                        "size": size, "clicks": [], "found": found, "marks": [set(range(len(found)))], "batch": []}
         return {"ok": True, "image": self._touch_view(), "fixes": 0, "marks": self._touch_marks(), "cands": self._touch_cands(),
                 "held": job["status"] == "review", "name": Path(path).name,
                 "left": self.db.counts().get("review", 0)}
+
+    def _held_dir(self) -> Path | None:
+        return Path(self.folders["held"]) if self.folders.get("held") else None
 
     def _touch_view(self) -> str | None:
         x0, y0, side = self._touch["crop"]
@@ -411,6 +424,31 @@ class Api:
         y = min(img.shape[0] - 1, max(0, y0 + round(fy * side)))
         mask, why = touchup.select_reflection(img, t["product"], t["size"], x, y, self.cfg["touchup"],
                                               self.cfg["retouch"]["reflection_lift"])
+        return self._add_manual(mask, why, x, y)
+
+    def touchup_outline(self, points: list):
+        """Sanal drags a loop around a black the tool missed (and a tap could not get): outline the black inside it."""
+        import cv2
+        import numpy as np
+        from image_engine import touchup
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        img = t["stack"][-1]
+        x0, y0, side = t["crop"]
+        pts = np.array([[x0 + min(1, max(0, float(px))) * side, y0 + min(1, max(0, float(py))) * side]
+                        for px, py in points[:2000]], np.int32).reshape(-1, 1, 2)
+        loop = np.zeros(img.shape[:2], np.uint8)
+        if len(pts) >= 3:
+            cv2.fillPoly(loop, [pts], 1)
+        mask, why = touchup.select_in_outline(img, t["product"], t["size"], loop > 0, self.cfg["touchup"],
+                                              self.cfg["retouch"]["reflection_lift"])
+        x, y = (int(v) for v in pts.reshape(-1, 2).mean(axis=0)) if len(pts) else (0, 0)
+        return self._add_manual(mask, why, x, y)
+
+    def _add_manual(self, mask, why: str, x: int, y: int):
+        """A black Sanal pointed at (by a tap or a loop): outlined and ready to pick, or why not."""
+        t = self._touch
         if mask is None:
             return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "cands": self._touch_cands()}
         for i in t["marks"][-1]:  # already outlined: that one
@@ -479,6 +517,8 @@ class Api:
         result.update(status="done", exports=[str(p) for p in written], reflections_to_check=0,
                       reflections_removed=removed)
         self.db.mark_done(t["path"], job["sku"], json.dumps(result))
+        if self._held_dir():
+            held.forget(self._held_dir(), Path(t["path"]))
         self._thumbs.clear()
         self._touch = None
         return {"ok": True, "removed": removed, "left": self.db.counts().get("review", 0)}
@@ -486,6 +526,8 @@ class Api:
     def finish_waiting(self):
         """Finish every photo waiting for its check just as retouched (no black removed)."""
         n = self.db.requeue_review()
+        if self._held_dir():
+            held.clear(self._held_dir())
         if self._running():
             self._finish_now = True
         else:
