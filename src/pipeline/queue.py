@@ -124,7 +124,8 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
     if bgr is None:
         return {"status": "exception", "sku": sku, "reason": "Couldn't open the image file"}
 
-    align_result = align.align_and_crop(bgr, cfg, naming.label_sku(path.name, cfg))
+    hint = outline_of(path, bgr, cfg, folders)
+    align_result = align.align_and_crop(bgr, cfg, naming.label_sku(path.name, cfg), hint=hint)
     if align_result.confidence < cfg["alignment"]["min_confidence_to_auto_apply"]:
         return {
             "status": "exception", "sku": sku,
@@ -133,7 +134,7 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
         }
 
     retouch_result = retouch.smooth_reflections(align_result.image, cfg, align_result.floor_y,
-                                                align_result.body_height)
+                                                align_result.body_height, subject=align_result.subject)
     if retouch_result.confidence < cfg["retouch"]["min_confidence_to_auto_apply"]:
         return {
             "status": "exception", "sku": sku,
@@ -148,13 +149,14 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
         if master is None:
             return {"status": "exception", "sku": sku,
                     "reason": f"Couldn't open catalogue photo {master_path.name}"}
-        fid = fidelity.check_against_master(retouch_result.image, master, cfg)
+        fid = fidelity.check_against_master(retouch_result.image, master, cfg, subject=align_result.subject)
         if not fid.passed:
             return {"status": "exception", "sku": sku,
                     "reason": f"Doesn't match catalogue photo: {fid.notes}"}
 
     # Likely black reflections left on the gold: Sanal is shown them, outlined, to pick which to remove.
-    product, size = touchup.product_and_size(retouch_result.image, cfg, align_result.floor_y, align_result.body_height)
+    product, size = touchup.product_and_size(retouch_result.image, cfg, align_result.floor_y, align_result.body_height,
+                                             subject=align_result.subject)
     canvas = retouch_result.image
     marks = touchup.find_reflections(canvas, product, size, cfg["touchup"], cfg["retouch"]["reflection_lift"])
     auto_removed = 0
@@ -187,11 +189,23 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
         "specks_healed": retouch_result.specks_healed,
         "reflections_to_check": len(marks),
         "reflections_removed_auto": auto_removed,
+        "used_outline": hint is not None,  # aligned on the piece as Sanal outlined it
         "fidelity_checked": fid is not None,
         "fidelity": None if fid is None else {"matches": fid.good_matches, "ssim": fid.ssim_on_matched_region,
                                               "coverage": fid.coverage},
         "exports": [str(p) for p in written],
     }
+
+
+def outline_of(path: Path, bgr: np.ndarray, cfg: dict, folders: dict) -> np.ndarray | None:
+    """The piece as Sanal outlined it on this photo in Needs your eyes (a mask of the photo's size), or None."""
+    if not folders.get("reviews"):
+        return None
+    from calibration import learn
+    try:
+        return learn.piece_hint(Path(folders["reviews"]).expanduser(), Path(path), bgr, cfg)
+    except Exception:  # noqa: BLE001 -- a damaged review never stops a photo
+        return None
 
 
 def save_finished(canvas: np.ndarray, path: Path, cfg: dict, folders: dict) -> list[Path]:

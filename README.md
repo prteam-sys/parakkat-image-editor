@@ -222,6 +222,31 @@ ones he removed are amber; picking them for him, and finishing a photo without h
 check, are offered in *Reviews & learning* only once replaying his own decisions shows
 the tool would have been right 85% / 95% of the time.
 
+## Marks, feedback and his own version on a photo (0.13.0)
+
+*Needs your eyes* photos (the tool stopped on them) and finished photos (*Mark areas…*
+in the compare window) open a marking window (`eyes_open` / `eyes_save`): the photo
+on a square, the same zoom and brush as the reflection window, four meanings
+(`learn.REGION_LABELS`: the whole piece, something is wrong, a black reflection, fine as
+it is), tags (`learn.TAGS`, including *piece missed*, *wrong crop*, *dark piece*) and a
+note. Strokes are kept as shares of the photo in `review.json` (`regions`, `regions_on`)
+with a tinted `highlights.jpg`. What is used automatically: *The whole piece* strokes
+become the piece mask for that photo (`learn.piece_hint` → `align_and_crop(hint=…)`;
+`AlignResult.subject` carries it through the retouch, reflection finder and catalogue
+check; *Save and try again* re-queues it), and his own version (`attach_version`, also
+for a photo the tool stopped on, with no tool photo to compare) sets the target size
+and place of that kind of piece and is copied with the raw into the raw/final library
+the calibration reads. Other marks are stored, counted in *Reviews & learning*
+(`pointed_counts`) and sent in *Send reviews*; they are not applied by themselves.
+
+Every call from the page now goes through `_guard`/`_plain` (`app/main.py`): pywebview
+runs a bare `json.dumps` on each answer, so one numpy number or NaN used to make the
+whole call fail and the page show nothing; now the answer is made plain, and a failure
+becomes a message plus a line in the log. `touchup_open` says when the original photo
+is gone instead of opening blank. The window and the job database are marked
+`_serializable = False` (`_hidden`): pywebview otherwise walks every public attribute
+of the api object for functions, and walked the window's whole native object graph.
+
 ## Modifying this safely
 
 - Tuning a threshold or size? Edit `config/settings.default.json` (or put

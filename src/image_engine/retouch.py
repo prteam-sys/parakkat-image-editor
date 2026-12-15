@@ -241,9 +241,10 @@ def lift_dark_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, 
 
 
 def smooth_reflections(bgr: np.ndarray, cfg: dict, floor_y: int | None = None,
-                       body_height: int = 0) -> RetouchResult:
+                       body_height: int = 0, subject: np.ndarray | None = None) -> RetouchResult:
+    """`subject`: the piece's mask when Sanal outlined it (align's `subject`); otherwise it is found here."""
     rcfg = cfg["retouch"]
-    mask = subject_mask(bgr, cfg)
+    mask = subject_mask(bgr, cfg) if subject is None else subject.copy()
     if cv2.countNonZero(mask) < 100:
         return RetouchResult(image=bgr, confidence=0.0, notes="no_subject_mask")
 

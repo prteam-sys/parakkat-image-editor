@@ -75,9 +75,13 @@ def _to_master_scale(candidate: np.ndarray, master: np.ndarray) -> np.ndarray:
     return cv2.resize(candidate, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else candidate
 
 
-def check_against_master(candidate_bgr: np.ndarray, master_bgr: np.ndarray, cfg: dict) -> FidelityResult:
+def check_against_master(candidate_bgr: np.ndarray, master_bgr: np.ndarray, cfg: dict,
+                         subject: np.ndarray | None = None) -> FidelityResult:
+    """`subject`: the candidate's piece as Sanal outlined it (else it is found here)."""
     fcfg = cfg["fidelity_check"]
     candidate_bgr = _to_master_scale(candidate_bgr, master_bgr)
+    if subject is not None:
+        subject = cv2.resize(subject, (candidate_bgr.shape[1], candidate_bgr.shape[0]), interpolation=cv2.INTER_NEAREST)
 
     a_gray = cv2.cvtColor(candidate_bgr, cv2.COLOR_BGR2GRAY)
     b_gray = cv2.cvtColor(master_bgr, cv2.COLOR_BGR2GRAY)
@@ -94,7 +98,7 @@ def check_against_master(candidate_bgr: np.ndarray, master_bgr: np.ndarray, cfg:
             warped = cv2.warpPerspective(a_gray, H, (w, h))
             in_view = cv2.warpPerspective(np.full_like(a_gray, 255), H, (w, h)) > 0
             master_mask = _body_mask(master_bgr, cfg) > 0
-            cand_mask = cv2.warpPerspective(_body_mask(candidate_bgr, cfg), H, (w, h)) > 0
+            cand_mask = cv2.warpPerspective(_body_mask(candidate_bgr, cfg) if subject is None else subject, H, (w, h)) > 0
             region = master_mask & in_view
             if region.sum() > 0:
                 _, smap = ssim(warped, b_gray, full=True, data_range=255)

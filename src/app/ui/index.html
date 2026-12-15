@@ -137,6 +137,8 @@
   .sheet { width: min(1100px, 100%); max-height: 100%; overflow: auto; }
   .sheet header { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
   .sheet header h3 { margin: 0; font-size: 16px; }
+  .sheet header { flex-wrap: wrap; row-gap: 8px; }
+  .sheet header .btn { white-space: nowrap; }
   .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .compare figure { margin: 0; background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
   .compare img, .compare .ph { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
@@ -156,7 +158,8 @@
   .seg button.on { background: #ff2bd6; color: #fff; }
   .brush { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
   .brush input { width: 90px; }
-  .rvp-fig { position: relative; margin: 0; width: 100%; aspect-ratio: 1; background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; cursor: crosshair; user-select: none; -webkit-user-select: none; touch-action: none; }
+  .rvp-fig { position: relative; margin: 0 auto; width: min(100%, max(320px, calc(100vh - 290px))); background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; cursor: crosshair; user-select: none; -webkit-user-select: none; touch-action: none; }
+  .rvp-fig::before { content: ""; display: block; padding-top: 100%; }  /* a square without relying on aspect-ratio */
   .rvp-fig[data-tool="move"] { cursor: grab; } .rvp-fig.moving { cursor: grabbing !important; }
   .rvp-fig[data-tool="paint"] { cursor: none; }
   .rvp-stage { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; will-change: transform; }
@@ -168,6 +171,23 @@
   #rvp-svg polyline { vector-effect: non-scaling-stroke; fill: rgba(255, 255, 255, .12); stroke: #fff; stroke-width: 3px; stroke-dasharray: 8 6; stroke-linejoin: round; }
   #rvp-svg polyline.paint { vector-effect: none; fill: none; stroke: rgba(255, 255, 255, .45); stroke-dasharray: none; stroke-linecap: round; }
   #rvp-svg circle.paint { fill: rgba(255, 255, 255, .45); }
+  #rvp-svg polyline.mark { vector-effect: none; fill: none; stroke-dasharray: none; stroke-linecap: round; stroke-linejoin: round; opacity: .55; }
+  #rvp-svg circle.mark { opacity: .55; }
+  .labels button { display: inline-flex; align-items: center; gap: 7px; }
+  .labels button i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); display: inline-block; box-shadow: 0 0 0 1px rgba(255,255,255,.5); }
+  .labels button.on { background: var(--c); color: #000; }
+  .labels button.on i { box-shadow: 0 0 0 1px #000; background: #fff; }
+  .eyes-mark { display: flex; align-items: center; gap: 9px; padding: 6px 9px; margin-bottom: 6px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; font-size: 13px; }
+  .eyes-mark i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); flex: none; }
+  .eyes-mark span { flex: 1; }
+  .eyes-mark button { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; }
+  .rvp-side .tag { margin: 0 4px 6px 0; }
+  /* the buttons that save stay on screen: the side panel scrolls by itself and the bar sticks to the bottom of the window */
+  .rvp.eyes .rvp-side { max-height: calc(100vh - 260px); overflow-y: auto; padding-right: 6px; }
+  .rvp.eyes .rvp-fig { width: min(100%, max(300px, calc(100vh - 345px))); }  /* one more row of controls above the photo */
+  .rvp .touch-bar { position: sticky; bottom: 0; z-index: 3; margin: 12px -20px -18px; padding: 12px 20px 16px; background: #14120f; border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); }
+  .rvp-side textarea { min-height: 60px; margin-top: 4px; }
+  .rvp-side h4 { margin: 12px 0 6px; font-size: 12.5px; color: var(--faint); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .rvp-fig.busy { cursor: progress; }
   .rvp-fig.busy #rvp-img { opacity: .8; }
   #rvp-svg polygon { vector-effect: non-scaling-stroke; stroke-linejoin: round; }
@@ -346,7 +366,8 @@
   <!-- ================= NEEDS YOUR EYES ================= -->
   <section class="tab" id="tab-eyes">
     <p class="intro">The tool wasn't sure about these, so it <b>didn't save anything</b> for them. Look at each one:
-      fix it by hand and press <b>Done, I fixed it</b>, or press <b>Try again</b>.</p>
+      fix it by hand and press <b>Done, I fixed it</b>, or press <b>Try again</b>. To help the tool learn, press <b>Give feedback &amp; mark areas</b>
+      (paint where the piece is or what is wrong, and say why) or <b>Add my version…</b> (your own retouched photo of the same shot).</p>
     <div class="eyes-list" id="eyes-list"></div>
   </section>
 
@@ -377,6 +398,8 @@
         <p class="muted" id="lr-finder" style="margin:0"></p>
         <h3 style="margin-top:18px">What the tool has learned from your removals</h3>
         <div id="lr-learned" class="muted"></div>
+        <h3 style="margin-top:18px">What you pointed at and gave yourself</h3>
+        <div id="lr-pointed" class="muted"></div>
       </div>
     </div>
     <div class="cols" style="grid-template-columns: 1.4fr 1fr">
@@ -448,7 +471,9 @@
     <header>
       <h3 id="cmp-title"></h3>
       <div class="spacer"></div>
-      <button class="btn" id="cmp-fix" title="Remove a black camera reflection with one click">Fix reflections</button>
+      <button class="btn" id="cmp-fix" title="Remove black camera reflections: tap them, or paint exactly the area">Fix reflections</button>
+      <button class="btn" id="cmp-mark" title="Paint on the photo to show the tool what is wrong, what is fine, or where the piece is">Mark areas…</button>
+      <button class="btn" id="cmp-mine-btn" title="Pick your own retouched photo of this shot: the tool learns the process and the result from it">Add my version…</button>
       <button class="btn" id="cmp-sku" title="Adds the SKU under the product on a copy of this photo, in a 'With SKU' folder">Add SKU</button>
       <button class="btn" id="cmp-open">Open photo</button>
       <button class="btn" id="cmp-show">Show in Finder</button>
@@ -491,6 +516,7 @@
             <button id="tool-paint" onclick="setTool('paint')" title="Paint exactly the area to remove (B)">🖌 Paint</button>
             <button id="tool-move" onclick="setTool('move')" title="Drag to move the photo (H, or hold Space)">✋ Move</button>
           </div>
+          <div class="seg labels" id="eyes-labels" role="group" aria-label="What a mark means" hidden></div>
           <label class="brush" id="rvp-brushbox" hidden>Brush <input type="range" id="rvp-brush-size" min="6" max="90" value="22" oninput="setBrush(this.value)"></label>
           <div class="spacer"></div>
           <button class="btn small" onclick="zoomBy(1 / 1.4)" title="Zoom out (-)">−</button>
@@ -508,7 +534,7 @@
           <div class="rvp-brushcur" id="rvp-brush" hidden></div>
         </figure>
       </div>
-      <aside class="rvp-side">
+      <aside class="rvp-side" id="rvp-side">
         <p>The <b style="color:#ff2bd6">pink</b> and <b style="color:#ffb020">amber</b> outlines are black patches that may be camera reflections; amber ones look like patches you removed before.
           <b>Tap an outline to pick it</b>: it turns red and is removed. Leave the ones that are not reflections (an eye, an opening).</p>
         <p>Missed one? <b>Tap the black patch</b> and it is outlined for you, or <b>drag a loop around it</b>. To choose the exact area yourself, zoom in
@@ -517,10 +543,26 @@
         <label class="switch"><input type="checkbox" id="rvp-hide" onchange="rvDraw()"> Hide the outlines</label>
         <p class="muted" style="margin-top:12px">Nothing is saved until you press the button below.</p>
       </aside>
+      <aside class="rvp-side" id="eyes-side" hidden>
+        <p id="eyes-reason" style="color:var(--warn)"></p>
+        <p>Choose what a mark means, then <b>paint</b> it on the photo (zoom in for fine parts; <b>Move</b> or Space drags the photo).
+          <b>The whole piece</b> tells the tool where the product is: <b>Save and try again</b> then edits it using your outline.
+          Everything you mark is saved with the photo and the tool learns from it.</p>
+        <h4>Your marks</h4>
+        <div id="eyes-marks"></div>
+        <h4>What is wrong</h4>
+        <div id="eyes-tags"></div>
+        <textarea id="eyes-note" placeholder="Anything to tell the tool? (optional)" oninput="eyesDraw()"></textarea>
+        <h4>Your own version</h4>
+        <p style="margin:0 0 6px" id="eyes-version-note">Retouched this one yourself? Add it: the tool learns the process and the result from your version.</p>
+        <img id="eyes-version-img" alt="Your version" hidden style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:6px">
+        <button class="btn" id="eyes-version" onclick="eyesVersion()">Add my version…</button>
+      </aside>
     </div>
     <div class="touch-bar">
       <span id="rvp-msg" class="muted"></span><div class="spacer"></div>
       <button class="btn" id="rvp-undo" onclick="rvUndo()">Undo</button>
+      <button class="btn" id="eyes-retry" onclick="eyesSave(true)" hidden title="Saves your marks, then edits this photo again using the piece you outlined">Save and try again</button>
       <button class="btn" id="rvp-preview" onclick="rvPreview()" title="Show the photo without the picked ones, before finishing">Show without them</button>
       <button class="btn primary big" id="rvp-finish" onclick="rvFinish()">Finish this photo</button>
     </div>
@@ -695,7 +737,7 @@ function renderJobs(j) {
 
 function renderEyes(items) {
   const list = $('#eyes-list');
-  const key = items.map((i) => i.path + i.status).join('|');
+  const key = items.map((i) => [i.path, i.status, i.marks, i.mine, i.review].join(':')).join('|');
   if (renderEyes.key === key) return;  // unchanged: don't reload thumbnails
   renderEyes.key = key;
   if (!items.length) {
@@ -709,7 +751,11 @@ function renderEyes(items) {
       h('div', { class: 'file' }, job.name),
       h('div', { class: 'where' }, job.folder || folderName(state && state.folders.incoming_raw)),
       h('div', { class: 'why' }, job.reason || 'The tool stopped on this photo.'),
+      (job.marks || job.mine || job.review) ? h('div', { class: 'muted', style: 'font-size:12.5px;margin:2px 0 6px' },
+        [job.marks ? `${plural(job.marks, 'mark', 'marks')} saved` : '', job.mine ? 'your version saved' : '', job.review && !job.marks && !job.mine ? 'feedback saved' : ''].filter(Boolean).join(' · ')) : null,
       h('div', { class: 'row' },
+        h('button', { class: 'btn primary', onclick: () => openEyes(job.path, 'raw'), title: 'Paint on the photo to show the tool what is wrong or where the piece is, and tell it why' }, 'Give feedback & mark areas'),
+        h('button', { class: 'btn', onclick: () => needsVersion(job.path), title: 'Pick your own retouched photo of this shot: the tool learns the process and the result' }, 'Add my version…'),
         h('button', { class: 'btn', onclick: () => api().open_photo(job.path, 'raw') }, 'Open photo'),
         h('button', { class: 'btn', onclick: () => api().show_in_finder(job.path, 'raw') }, 'Show in Finder'),
         h('button', { class: 'btn', onclick: () => act(api().retry(job.path), 'Back in the queue') }, icon('i-refresh'), 'Try again'),
@@ -718,11 +764,18 @@ function renderEyes(items) {
   }));
 }
 
+async function needsVersion(path) {
+  const r = await api().review_add_version(path);
+  if (r.ok) { toast('Your version is saved with this photo'); renderEyes.key = null; refresh(); } else if (r.why) toast(r.why);
+}
+
 // ---------------- compare ----------------
 let cmpPath = null;
 async function openCompare(path) {
   cmpPath = path;
   $('#cmp-fix').onclick = () => openFix(path);
+  $('#cmp-mark').onclick = () => openEyes(path, 'finished');
+  $('#cmp-mine-btn').onclick = () => addVersion();
   $('#cmp-title').textContent = path.split(/[\\/]/).pop();
   for (const id of ['#cmp-before', '#cmp-after']) $(id).replaceWith(h('div', { class: 'ph', id: id.slice(1) }));
   $('#cmp-after-name').textContent = ''; $('#cmp-check').textContent = '';
@@ -749,6 +802,7 @@ const TAG_GROUPS = [
   ['Floor and backdrop', ['floor_too_strong', 'floor_too_weak', 'background']],
 ];
 let rvTags = new Set();
+const EYES_GROUPS = () => [['The tool stopped', ['piece_missed', 'wrong_crop', 'dark_piece']], ...TAG_GROUPS];
 function showMine(src, name) {
   $('#cmp-mine-fig').hidden = !src; $('.compare').classList.toggle('three', !!src);
   if (src) { $('#cmp-mine').replaceWith(h('img', { src, id: 'cmp-mine', alt: 'Your version' })); $('#cmp-mine-name').textContent = name || ''; }
@@ -833,6 +887,12 @@ function renderLearning(s) {
     h('p', { style: 'margin:0' }, `If it had skipped your check for photos where every patch was ${Math.round(100 * L.auto.p)}% sure: ${pct(L.auto)}. Needs ${Math.round(100 * L.auto.need)}% over at least ${L.auto.min_n}.`),
     h('p', { style: 'margin:6px 0 0' }, `Now: ${{ suggest: 'it marks patches that look like ones you removed (amber)', pick: 'it also picks those it is sure of for you', auto: 'it also finishes photos where it is sure of every patch' }[L.mode_now]}.`),
   ] : [h('p', { style: 'margin:0' }, `Nothing yet. Each patch you remove or leave, and each black you point at yourself, teaches the tool; it starts from ${L ? L.starting_rows : 43} patches in your 14 hand-edited photos.`)]));
+  const P = s.pointed;
+  $('#lr-pointed').replaceChildren(...(P && (P.areas || P.stopped) ? [
+    h('p', { style: 'margin:0 0 6px' }, `${plural(P.areas, 'mark', 'marks')} on ${plural(P.photos, 'photo', 'photos')}` + (P.by_label.length ? ': ' + P.by_label.map((b) => `${b.n} ${b.label.toLowerCase()}`).join(', ') : '') + '.'),
+    P.outline_match != null ? h('p', { style: 'margin:0 0 6px' }, `Where you outlined the whole piece, the tool's own find of it overlapped yours by ${Math.round(100 * P.outline_match)}% (typical).`) : null,
+    h('p', { style: 'margin:0' }, 'Your marks, notes and versions are saved with each photo. A photo you outlined is edited again on your outline; your versions teach framing, and travel in Send reviews for the next update.'),
+  ].filter(Boolean) : [h('p', { style: 'margin:0' }, 'Nothing yet. On a photo in Needs your eyes, or in a finished photo\'s Mark areas, paint what is wrong or where the piece is.')]));
   $('#lr-changes').replaceChildren(...(s.changes.length ? s.changes.map((c) => h('div', { class: 'change' },
     h('div', { class: 'what' }, h('b', {}, c.what), h('span', {}, new Date(c.ts * 1000).toLocaleString() + (c.undone ? ' · undone' : '')))))
     : [h('p', { class: 'muted' }, 'No changes yet.')]));
@@ -852,7 +912,8 @@ function closeModal() { $('#modal').hidden = true; }
 // ---------------- check the black reflections before a photo is finished ----------------
 // The same window serves two jobs: the photos waiting for their check (one after the other), and
 // "Fix reflections" on one finished photo (rv.single). Zoom, move and paint work in both.
-const rv = { open: false, later: false, busy: false, cands: [], sel: new Set(), fixes: 0, done: 0, count: 0, single: null, mode: 'suggest' };
+const rv = { open: false, later: false, busy: false, cands: [], sel: new Set(), fixes: 0, done: 0, count: 0, single: null, mode: 'suggest', eyes: null };
+const EYES_COL = { problem: '#ff3c3c', reflection: '#ff2bd6', keep: '#50c850', piece: '#28a0ff' };
 const view = { z: 1, tx: 0, ty: 0 }, ZMAX = 10;
 let tool = 'pick', brush = 22, spaceDown = false, panning = null, stroke = null, detailTimer = 0, detailTok = 0;
 function renderWaiting(w) {
@@ -878,13 +939,23 @@ async function openFix(path) {  // "Fix reflections" on a finished photo: this w
   await rvNext();
 }
 function rvClose(msg) {
-  const back = rv.single && !$('#modal').hidden;
+  const back = (rv.single || rv.eyes) && !$('#modal').hidden;
   $('#rvp').hidden = true; rv.open = false; rv.single = null;
+  if (rv.eyes) { rv.eyes = null; eyesMode(false); }
   if (msg) toast(msg);
   refresh();
   if (back && cmpPath) openCompare(cmpPath);
 }
-function rvLater() { api().touchup_close(); rv.later = true; rvClose(); }
+function rvLater() {
+  const E = rv.eyes;
+  if (E) {  // marking: closing throws the unsaved marks away, so ask once
+    if ((E.strokes.length !== E.savedN || $('#eyes-note').value.trim() !== (E.savedNote || '')) && !E.warned) {
+      E.warned = true; return rvState('You have marks that are not saved. Press Close again to throw them away, or Save feedback.');
+    }
+    return rvClose();
+  }
+  api().touchup_close(); rv.later = true; rvClose();
+}
 async function rvNext() {
   let path;
   if (rv.single) {
@@ -905,6 +976,10 @@ async function rvNext() {
 }
 function setImage(src) { $('#rvp-img').src = src; detailHide(); detailSoon(); }
 function rvState(msg) {
+  if (rv.eyes && msg === undefined) {
+    $('#rvp-msg').textContent = rv.eyes.strokes.length ? 'Marks are saved with the photo when you press Save feedback.' : 'Pick what a mark means above, then paint it on the photo.';
+    return;
+  }
   const n = rv.sel.size, pre = rv.cands.filter((c) => c.pre).length;
   $('#rvp-msg').textContent = msg ?? (!rv.cands.length
     ? "I can't see an obvious black reflection. If you see one, tap it, drag a loop round it, or zoom in and paint it."
@@ -930,6 +1005,7 @@ function rvHit(x, y) {
 const rvWhy = (c) => rv.sel.has(c.id) ? (c.pre ? 'Will be removed: it looks like what you removed before' : 'Will be removed')
   : c.likely ? 'Looks like patches you removed before' : (c.auto ? 'May be a camera reflection' : 'A black you pointed at');
 function rvDraw() {
+  if (rv.eyes) return eyesDraw();
   const hide = $('#rvp-hide').checked, svg = $('#rvp-svg');
   const poly = (pts, cls) => { const p = document.createElementNS('http://www.w3.org/2000/svg', 'polygon'); p.setAttribute('points', pts.map((q) => q.join(',')).join(' ')); p.setAttribute('class', cls); return p; };
   const shown = hide ? [] : rv.cands;
@@ -948,6 +1024,82 @@ function rvDraw() {
   $('#rvp-preview').disabled = rv.busy || !n; $('#rvp-undo').disabled = rv.busy || !rv.fixes;
 }
 function rvToggle(id) { rv.sel.has(id) ? rv.sel.delete(id) : rv.sel.add(id); rvDraw(); rvState(); }
+
+// ---- marking a photo: Needs your eyes (the original) or a finished photo (the result). Same window, zoom and brush.
+function eyesMode(on) {
+  $('#rvp').classList.toggle('eyes', on);
+  for (const id of ['#rvp-side']) $(id).hidden = on;
+  for (const id of ['#eyes-side', '#eyes-labels']) $(id).hidden = !on;
+  $('#tool-pick').hidden = on; $('#rvp-preview').hidden = on; $('#eyes-retry').hidden = true; $('#rvp-undo').textContent = 'Undo';
+  $('#rvp-title').textContent = on ? 'Mark the photo' : 'Check the black reflections';
+  $('#rvp-later').textContent = on || rv.single ? 'Close' : 'Later';
+}
+async function openEyes(path, which = 'raw') {
+  if (rv.open) return;
+  rv.open = true; rv.later = false; rv.single = null; rv.sel = new Set(); rv.cands = []; rv.fixes = 0;
+  rv.eyes = { path, which, strokes: [], savedN: 0, savedNote: '', label: which === 'raw' ? 'piece' : 'problem', tags: new Set(), labels: {}, tagNames: {}, warned: false };
+  $('#rvp').hidden = false; eyesMode(true);
+  $('#rvp-which').textContent = path.split(/[\\/]/).pop() + (which === 'finished' ? ' · the finished photo' : ' · the original');
+  viewReset(); $('#rvp-img').removeAttribute('src'); detailHide(); eyesDraw(); rvState('Getting the photo ready…');
+  let r;
+  try { r = await api().eyes_open(path, which); } catch (err) { r = { ok: false, why: 'Could not open the photo: ' + (err && err.message || err) }; }
+  if (!rv.eyes || rv.eyes.path !== path) return;
+  if (!r.ok) return rvState(r.why);
+  Object.assign(rv.eyes, { labels: r.labels, tagNames: r.tags, strokes: r.strokes, savedN: r.strokes.length, savedNote: r.note || '', tags: new Set(r.tags_on || []) });
+  $('#eyes-note').value = r.note || '';
+  $('#eyes-reason').textContent = r.reason ? 'The tool stopped on this photo: ' + r.reason : '';
+  eyesVersionShow(r.version);
+  setImage(r.image); setTool('paint'); eyesDraw();
+}
+function eyesVersionShow(src) {
+  $('#eyes-version-img').hidden = !src; if (src) $('#eyes-version-img').src = src;
+  $('#eyes-version').textContent = src ? 'Replace my version…' : 'Add my version…';
+}
+function eyesLabel(l) { rv.eyes.label = l; eyesDraw(); }
+function eyesDraw() {
+  const E = rv.eyes, ns = 'http://www.w3.org/2000/svg';
+  if (!E) return;
+  $('#rvp-svg').replaceChildren(...E.strokes.map((g) => {
+    if (g.pts.length === 1) { const c = document.createElementNS(ns, 'circle'); c.setAttribute('class', 'mark'); c.setAttribute('cx', g.pts[0][0]); c.setAttribute('cy', g.pts[0][1]); c.setAttribute('r', g.r); c.style.fill = EYES_COL[g.label]; return c; }
+    const l = document.createElementNS(ns, 'polyline'); l.setAttribute('class', 'mark');
+    l.setAttribute('points', g.pts.map((q) => q.join(',')).join(' ')); l.style.stroke = EYES_COL[g.label]; l.style.strokeWidth = String(2 * g.r); return l;
+  }));
+  $('#rvp-badges').replaceChildren();
+  const names = Object.keys(E.labels).filter((k) => E.which === 'raw' || k !== 'piece');
+  $('#eyes-labels').replaceChildren(...names.map((k) => h('button', { class: k === E.label ? 'on' : '', style: `--c:${EYES_COL[k]}`, onclick: () => eyesLabel(k), title: E.labels[k] }, h('i'), E.labels[k])));
+  const by = {}; E.strokes.forEach((g) => { by[g.label] = (by[g.label] || 0) + 1; });
+  $('#eyes-marks').replaceChildren(...(E.strokes.length ? Object.keys(by).map((k) => h('div', { class: 'eyes-mark', style: `--c:${EYES_COL[k]}` }, h('i'), h('span', {}, `${E.labels[k]} · ${plural(by[k], 'mark', 'marks')}`),
+    h('button', { title: 'Remove these marks', onclick: () => { E.strokes = E.strokes.filter((g) => g.label !== k); E.warned = false; eyesDraw(); } }, '×')))
+    : [h('p', { class: 'muted', style: 'margin:0' }, 'None yet.')]));
+  const groups = EYES_GROUPS();
+  $('#eyes-tags').replaceChildren(...groups.map(([label, ids]) => h('div', { class: 'chip-group', style: 'margin-bottom:4px' }, h('span', { style: 'width:100%' }, label),
+    ids.map((id) => h('button', { class: 'tag' + (E.tags.has(id) ? ' on' : ''), onclick: () => { E.tags.has(id) ? E.tags.delete(id) : E.tags.add(id); E.warned = false; eyesDraw(); } }, E.tagNames[id] || id)))));
+  const something = E.strokes.length || E.tags.size || $('#eyes-note').value.trim();
+  $('#rvp-finish').textContent = 'Save feedback'; $('#rvp-finish').disabled = rv.busy || !$('#rvp-img').getAttribute('src') || !something;
+  $('#rvp-undo').textContent = 'Undo last mark'; $('#rvp-undo').disabled = rv.busy || !E.strokes.length;
+  $('#eyes-retry').hidden = !(E.which === 'raw' && E.strokes.some((g) => g.label === 'piece')); $('#eyes-retry').disabled = rv.busy;
+}
+async function eyesSave(retry) {
+  const E = rv.eyes; if (!E || rv.busy) return;
+  rv.busy = true; eyesDraw(); rvState('Saving…');
+  try {
+    const r = await api().eyes_save(E.strokes, [...E.tags], $('#eyes-note').value.trim());
+    if (!r.ok) return rvState(r.why);
+    E.savedN = E.strokes.length; E.savedNote = $('#eyes-note').value.trim();
+    if (retry) { const t = await api().retry(E.path); if (t && t.ok === false) return rvState('Saved, but the photo could not be queued again.'); }
+    rvClose(retry ? 'Saved: the tool is editing this photo again using your outline' : 'Saved with this photo: the tool learns from it');
+  } finally { rv.busy = false; if (rv.eyes) eyesDraw(); }
+}
+async function eyesVersion() {
+  const E = rv.eyes; if (!E || rv.busy) return;
+  rv.busy = true; rvState('Checking your version…');
+  try {
+    const r = await api().review_add_version(E.path);
+    if (r.why) return rvState(r.why);
+    if (r.ok) { eyesVersionShow(r.version); toast('Your version is saved with this photo'); rvState('Your version is saved. Add marks if you like, then press Save feedback.'); refresh(); }
+    else rvState();
+  } finally { rv.busy = false; eyesDraw(); }
+}
 
 // ---- zoom and move: the photo sits on a stage that is scaled and shifted; outlines and badges ride along
 const figW = () => $('#rvp-fig').clientWidth;
@@ -976,7 +1128,8 @@ function detailSoon() {  // zoomed in, the 1000-pixel picture is soft: fetch the
 async function detailLoad() {
   const W = figW(), m = 0.12 / view.z, tok = ++detailTok;
   const x0 = -view.tx / (W * view.z) - m, y0 = -view.ty / (W * view.z) - m, x1 = x0 + 1 / view.z + 2 * m, y1 = y0 + 1 / view.z + 2 * m;
-  const r = await api().touchup_region(x0, y0, x1, y1, Math.round(W * (window.devicePixelRatio || 1) * (1 + 2 * m * view.z)));
+  const px = Math.round(W * (window.devicePixelRatio || 1) * (1 + 2 * m * view.z));
+  const r = rv.eyes ? await api().eyes_region(x0, y0, x1, y1, px) : await api().touchup_region(x0, y0, x1, y1, px);
   if (tok !== detailTok || !r.ok) return;
   const d = $('#rvp-detail'), [a, b, c, e] = r.box;
   d.style.cssText = `left:${a * 100}%;top:${b * 100}%;width:${(c - a) * 100}%;height:${(e - b) * 100}%`;
@@ -987,7 +1140,7 @@ function setTool(t) {
   tool = t; $('#rvp-fig').dataset.tool = t;
   for (const k of ['pick', 'paint', 'move']) $('#tool-' + k).classList.toggle('on', k === t);
   $('#rvp-brushbox').hidden = t !== 'paint'; brushHide();
-  rvState(t === 'paint' ? 'Paint over the black to remove. Zoom in for the fine edges; paint again to add to it.' : t === 'move' ? 'Drag the photo to move it.' : undefined);
+  rvState(t === 'paint' ? (rv.eyes ? undefined : 'Paint over the black to remove. Zoom in for the fine edges; paint again to add to it.') : t === 'move' ? 'Drag the photo to move it.' : undefined);
 }
 function setBrush(v) { brush = +v; brushSize(); }
 const brushR = () => brush / 2 / (figW() * view.z);  // the brush's radius as a share of the photo
@@ -1014,10 +1167,11 @@ function rvDown(e) {
 function strokeDraw() {
   rvDraw();
   const ns = 'http://www.w3.org/2000/svg', r = brushR(), pts = stroke.pts;
-  const dot = document.createElementNS(ns, 'circle'); dot.setAttribute('class', 'paint');
+  const col = rv.eyes ? EYES_COL[rv.eyes.label] : null;
+  const dot = document.createElementNS(ns, 'circle'); dot.setAttribute('class', 'paint'); if (col) dot.style.fill = col;
   dot.setAttribute('cx', pts[0][0]); dot.setAttribute('cy', pts[0][1]); dot.setAttribute('r', r);
   const line = document.createElementNS(ns, 'polyline'); line.setAttribute('class', 'paint');
-  line.setAttribute('points', pts.map((q) => q.join(',')).join(' ')); line.style.strokeWidth = String(2 * r);
+  line.setAttribute('points', pts.map((q) => q.join(',')).join(' ')); line.style.strokeWidth = String(2 * r); if (col) line.style.stroke = col;
   $('#rvp-svg').append(dot, line);
 }
 function rvMove(e) {
@@ -1042,7 +1196,9 @@ function rvCancel(e) {
 async function rvUp(e) {
   if (panning && panning.id === e.pointerId) { panning = null; $('#rvp-fig').classList.remove('moving'); return; }
   if (stroke && stroke.id === e.pointerId) {
-    const pts = stroke.pts, r = brushR(); stroke = null; rvDraw();
+    const pts = stroke.pts, r = brushR(); stroke = null;
+    if (rv.eyes) { rv.eyes.strokes.push({ label: rv.eyes.label, r, pts: pts.slice(0, 4000) }); rv.eyes.warned = false; return eyesDraw(); }
+    rvDraw();
     return rvPoint(() => api().touchup_paint(pts, r), 'Looking at what you painted…');
   }
   if (lasso.id !== e.pointerId) return;
@@ -1079,12 +1235,14 @@ async function rvPreview() {
 }
 async function rvUndo() {
   if (rv.busy) return;
+  if (rv.eyes) { rv.eyes.strokes.pop(); rv.eyes.warned = false; return eyesDraw(); }
   const r = await api().touchup_undo();
   if (r.ok) { setImage(r.image); rv.cands = r.cands; rv.fixes = r.fixes; rv.sel = new Set(); }
   rvDraw(); rvState();
 }
 async function rvFinish() {
   if (rv.busy) return;
+  if (rv.eyes) return eyesSave(false);
   rv.busy = true; rvDraw();
   try {
     if (rv.sel.size) { rvState('Removing…'); const a = await rvApply(); if (!a.ok) return rvState(a.why); }
@@ -1119,7 +1277,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === '+' || e.key === '=') zoomBy(1.4);
   else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.4);
   else if (e.key === '0') viewReset();
-  else if (e.key === 'p' || e.key === 'P') setTool('pick');
+  else if ((e.key === 'p' || e.key === 'P') && !rv.eyes) setTool('pick');
   else if (e.key === 'b' || e.key === 'B') setTool('paint');
   else if (e.key === 'h' || e.key === 'H') setTool('move');
   else if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); if (!spaceDown) { spaceDown = true; $('#rvp-fig').dataset.tool = 'move'; brushHide(); } }

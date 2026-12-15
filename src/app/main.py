@@ -133,6 +133,70 @@ def _jpeg_url(img, size: int) -> str | None:
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode() if ok else None
 
 
+def _crop_view(img, x0: float, y0: float, x1: float, y1: float, px: int) -> dict:
+    """The part of a square picture between these shares, as a JPEG at up to `px` wide, with the box it covers."""
+    a, b = sorted((min(1.0, max(0.0, float(x0))), min(1.0, max(0.0, float(x1)))))
+    c, d = sorted((min(1.0, max(0.0, float(y0))), min(1.0, max(0.0, float(y1)))))
+    if b - a < 0.02 or d - c < 0.02:
+        return {"ok": False}
+    H, W = img.shape[:2]
+    part = img[round(c * H):round(d * H), round(a * W):round(b * W)]
+    return {"ok": True, "image": _jpeg_url(part, min(2400, max(300, int(px)))), "box": [a, c, b, d]}
+
+
+def _plain(v):
+    """What pywebview can send to the page. It runs a bare json.dumps on every result, so one numpy number,
+    a set or a NaN anywhere in an answer made the whole call fail and the page show nothing."""
+    import math
+
+    import numpy as np
+    if isinstance(v, dict):
+        return {str(k): _plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple, set, frozenset)):
+        return [_plain(x) for x in v]
+    if isinstance(v, np.ndarray):
+        return _plain(v.tolist())
+    if isinstance(v, np.generic):
+        v = v.item()
+    if isinstance(v, float) and not math.isfinite(v):
+        return None
+    if isinstance(v, Path):
+        return str(v)
+    return v
+
+
+def _guard(fn):
+    """Every call from the page: the answer made safe to send, and a failure turned into a message the
+    page shows (and a line in the log), never a call that quietly returns nothing."""
+    import functools
+    import traceback
+
+    @functools.wraps(fn)
+    def run(self, *args, **kwargs):
+        try:
+            return _plain(fn(self, *args, **kwargs))
+        except Exception as e:  # noqa: BLE001 -- the page must always get an answer
+            try:
+                feedback_log.log_error(Path(self.folders["logs"]), where=fn.__name__, error=repr(e),
+                                       trace="".join(traceback.format_exc().splitlines(True)[-6:]))
+            except Exception:  # noqa: BLE001
+                pass
+            return {"ok": False, "why": f"Something went wrong ({type(e).__name__}: {e}). It is saved in the log: "
+                                        "press Share logs on the Feedback tab and send it."}
+    return run
+
+
+def _hidden(obj):
+    """pywebview walks every public attribute of the api object looking for functions to give the page. It must not
+    walk the window (the browser's whole native object graph: seconds of work on Windows, and on a Mac the Cocoa
+    objects) or the job database: they are marked so it skips them."""
+    try:
+        obj._serializable = False
+    except AttributeError:
+        pass
+    return obj
+
+
 class Api:
     """Exposed to the page's JS as `pywebview.api.<method>`. Paths coming
     back from the page are only ever looked up in the job database, never
@@ -149,6 +213,7 @@ class Api:
         self._update: dict | None = None
         self._thumbs: dict = {}
         self._touch: dict | None = None  # the photo open in Fix reflections
+        self._eyes: dict | None = None  # the photo open for marking (Needs your eyes)
         self._finish_now = False  # "Finish them as they are": the batch holds no photo for a check
         self._sku = {"running": False, "done": 0, "total": 0, "made": 0, "left_out": 0}  # Add SKU for all finished photos
         self._reload()
@@ -158,7 +223,7 @@ class Api:
     def _reload(self):
         self.cfg = load_config()
         self.folders = resolve_folders(self.cfg)
-        self.db = JobStateDB(Path(self.folders["job_state_db"]))
+        self.db = _hidden(JobStateDB(Path(self.folders["job_state_db"])))
 
     def _running(self) -> bool:
         return self._batch is not None and self._batch.is_alive()
@@ -253,13 +318,14 @@ class Api:
 
         def reviewed(j):
             r = learn.load(Path(self.folders["reviews"]), Path(j["path"]))
-            return {**view(j), "review": r and r.get("verdict")}
+            return {**view(j), "review": r and r.get("verdict"), "marks": len((r or {}).get("regions") or []),
+                    "mine": bool((r or {}).get("sanal"))}
 
         return {
             "queue": [view(j) for j in self.db.jobs(("processing", "pending"), 200)],
             "waiting": [view(j) for j in self.db.jobs(("review",), 200)],  # retouched, waiting for the reflection check
             "recent": [reviewed(j) for j in self.db.jobs(("done",), 48, newest_first=True)],
-            "needs_eyes": [view(j) for j in self.db.jobs(("exception", "failed"), 300, newest_first=True)],
+            "needs_eyes": [reviewed(j) for j in self.db.jobs(("exception", "failed"), 300, newest_first=True)],
         }
 
     def _file(self, path: str, which: str) -> Path | None:
@@ -267,7 +333,12 @@ class Api:
         if job is None:
             return None
         if which == "raw":
-            return Path(job["path"])
+            raw = Path(path)  # the job is keyed by its raw path
+            if not raw.exists() and self.folders.get("exceptions"):  # a stopped photo keeps a copy in "Needs your eyes"
+                copy = Path(self.folders["exceptions"]) / raw.name
+                if copy.exists():
+                    return copy
+            return raw
         exports = json.loads(job["result_json"])["exports"] if job["result_json"] else []
         return Path(exports[0]) if exports else None
 
@@ -328,28 +399,43 @@ class Api:
         job = self.db.get(path)
         if job is None or job["status"] not in ("done", "review"):
             return {"ok": False, "why": "This photo isn't finished yet."}
-        kept = held.load(self._held_dir(), Path(path)) if job["status"] == "review" and self._held_dir() else None
+        try:
+            kept = held.load(self._held_dir(), Path(path)) if job["status"] == "review" and self._held_dir() else None
+        except Exception:  # noqa: BLE001 -- a damaged kept copy: the photo is simply redone below
+            kept = None
         if kept:
             canvas, product, size, found = kept
         else:
-            img = read_image(Path(path))
+            raw = self._file(path, "raw")
+            img = read_image(raw) if raw is not None and raw.exists() else None
             if img is None:
-                return {"ok": False, "why": "Couldn't open this photo."}
-            a = align.align_and_crop(img, self.cfg, naming.label_sku(Path(path).name, self.cfg))
-            r = retouch.smooth_reflections(a.image, self.cfg, a.floor_y, a.body_height)
+                return {"ok": False, "why": f"The original photo ({Path(path).name}) isn't in its folder any more, or can't be "
+                                            "read. Put it back where it was (or edit it again) and try again."}
+            from pipeline.queue import outline_of
+            a = align.align_and_crop(img, self.cfg, naming.label_sku(Path(path).name, self.cfg),
+                                     hint=outline_of(Path(path), img, self.cfg, self.folders))  # on his outline if he drew one
+            r = retouch.smooth_reflections(a.image, self.cfg, a.floor_y, a.body_height, subject=a.subject)
             canvas = r.image
-            product, size = touchup.product_and_size(canvas, self.cfg, a.floor_y, a.body_height)
+            product, size = touchup.product_and_size(canvas, self.cfg, a.floor_y, a.body_height, subject=a.subject)
             found = touchup.find_reflections(canvas, product, size, self.cfg["touchup"], self.cfg["retouch"]["reflection_lift"])
         x, y, w, h = cv2.boundingRect(product)
         # Shown cropped square around the piece, so small reflections are easy to hit.
         H, W = product.shape
+        if w < 20 or h < 20:  # no piece found on the canvas: show the whole photo rather than nothing
+            x, y, w, h = 0, 0, W, H
         side = min(W, H, round(max(w, h) * 1.1))
         x0 = min(max(0, x + w // 2 - side // 2), W - side)
         y0 = min(max(0, y + h // 2 - side // 2), H - side)
         from calibration import reflection_model
-        state = reflection_model.current(Path(self.folders["logs"]), self.cfg)
-        for f, sc in zip(found, reflection_model.score(found, path, state, self.cfg)):
-            f.update(sc)  # p, why, likely, pre: what the tool has learned from Sanal about patches like this
+        try:  # what the tool has learned from Sanal about patches like these; never a reason not to open the photo
+            state = reflection_model.current(Path(self.folders["logs"]), self.cfg)
+            for f, sc in zip(found, reflection_model.score(found, path, state, self.cfg)):
+                f.update(sc)  # p, why, likely, pre
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            feedback_log.log_error(Path(self.folders["logs"]), where="reflection_model", error=repr(e),
+                                   trace="".join(traceback.format_exc().splitlines(True)[-6:]))
+            state = {"mode": "suggest"}
         self._touch = {"path": path, "stack": [canvas], "product": product, "crop": (x0, y0, side),
                        "size": size, "clicks": [], "found": found, "marks": [set(range(len(found)))], "batch": []}
         cands = self._touch_cands()
@@ -524,12 +610,7 @@ class Api:
         if t is None:
             return {"ok": False}
         cx, cy, side = t["crop"]
-        a, b = sorted((min(1.0, max(0.0, float(x0))), min(1.0, max(0.0, float(x1)))))
-        c, d = sorted((min(1.0, max(0.0, float(y0))), min(1.0, max(0.0, float(y1)))))
-        if b - a < 0.02 or d - c < 0.02:
-            return {"ok": False}
-        img = t["stack"][-1][cy + round(c * side):cy + round(d * side), cx + round(a * side):cx + round(b * side)]
-        return {"ok": True, "image": _jpeg_url(img, min(2400, max(300, int(px)))), "box": [a, c, b, d]}
+        return _crop_view(t["stack"][-1][cy:cy + side, cx:cx + side], x0, y0, x1, y1, px)
 
     def touchup_remove(self, ids: list):
         """Removes the outlined blacks Sanal picked (each rebuilt in the piece's own gold), as one step for Undo."""
@@ -628,6 +709,18 @@ class Api:
         return {"ok": True}
 
     # --- reviews and learning ---
+    def _review_pair(self, path: str) -> tuple[Path, Path | None] | None:
+        """(raw, the tool's finished photo or None) for a photo that is finished, or one the tool stopped on."""
+        job = self.db.get(path)
+        if job is None:
+            return None
+        if job["status"] == "done":
+            return self._finished_pair(path)
+        if job["status"] in ("exception", "failed"):
+            raw = self._file(path, "raw")
+            return (raw, None) if raw is not None and raw.exists() else None
+        return None
+
     def _finished_pair(self, path: str) -> tuple[Path, Path] | None:
         job = self.db.get(path)
         fin = self._file(path, "finished") if job is not None and job["status"] == "done" else None
@@ -637,6 +730,71 @@ class Api:
         from calibration import learn
         f = next(learn.review_dir(Path(self.folders["reviews"]), Path(path)).glob("sanal.*"), None)
         return _data_url(f, 900) if f else None
+
+    # --- pointing at parts of a photo: Needs your eyes (the raw) or a finished photo (the result) ---
+    def eyes_open(self, path: str, which: str = "raw"):
+        """The photo to paint marks on, padded to a square so the window's zoom and brush work as on the reflections."""
+        import cv2
+        from calibration import learn
+        job = self.db.get(path)
+        if job is None:
+            return {"ok": False, "why": "That photo isn't in the list any more."}
+        which = "finished" if which == "finished" and job["status"] == "done" else "raw"
+        f = self._file(path, which)
+        img = read_image(f) if f is not None and f.exists() else None
+        if img is None:
+            return {"ok": False, "why": f"Couldn't open the photo ({Path(path).name}): it may have been moved. Put it back and try again."}
+        if max(img.shape[:2]) > 3200:
+            k = 3200 / max(img.shape[:2])
+            img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        h, w = img.shape[:2]
+        side = max(h, w)
+        top, left = (side - h) // 2, (side - w) // 2
+        sq = cv2.copyMakeBorder(img, top, side - h - top, left, side - w - left, cv2.BORDER_CONSTANT, value=(30, 30, 30))
+        box = [left / side, top / side, (left + w) / side, (top + h) / side]
+        self._eyes = {"path": path, "which": which, "sq": sq, "box": box, "wh": (w, h)}
+        r = learn.load(Path(self.folders["reviews"]), Path(path)) or {}
+        k = w / side  # a mark is stored as shares of the photo; the window works in shares of the square
+        strokes = [{"label": g["label"], "r": g["r"] * k, "pts": [[box[0] + x * k, box[1] + y * h / side] for x, y in g["pts"]]}
+                   for g in r.get("regions", []) if r.get("regions_on", "raw") == which]
+        return {"ok": True, "image": _jpeg_url(sq, 1000), "box": box, "which": which, "name": Path(path).name,
+                "reason": job["reason"], "strokes": strokes, "tags": learn.TAGS, "labels": learn.REGION_LABELS,
+                "tags_on": r.get("tags", []), "note": r.get("note", ""),
+                "version": self._version_thumb(path) if r.get("sanal") else None}
+
+    def eyes_region(self, x0: float, y0: float, x1: float, y1: float, px: int = 1600):
+        e = getattr(self, "_eyes", None)
+        if not e:
+            return {"ok": False}
+        return _crop_view(e["sq"], x0, y0, x1, y1, px)
+
+    def eyes_save(self, strokes: list, tags: list | None = None, note: str = ""):
+        """Saves the marks, what is wrong and the note with this photo's review (kept for the next update to learn from)."""
+        from calibration import learn
+        e = getattr(self, "_eyes", None)
+        if not e:
+            return {"ok": False, "why": "Open a photo first."}
+        pair = self._review_pair(e["path"])
+        if pair is None:
+            return {"ok": False, "why": "This photo isn't in the list any more."}
+        bx0, by0, bx1, by1 = e["box"]
+        sw, sh = bx1 - bx0, by1 - by0
+        regions = []
+        for g in strokes or []:
+            try:
+                regions.append({"label": g["label"], "r": float(g["r"]) / sw,
+                                "pts": [[(float(x) - bx0) / sw, (float(y) - by0) / sh] for x, y in g["pts"]]})
+            except (KeyError, TypeError, ValueError):
+                continue
+        job = self.db.get(e["path"])
+        try:
+            r = learn.save_feedback(Path(self.folders["reviews"]), *pair, self.cfg, tags=tags or [], note=note or "",
+                                    regions=regions, on=e["which"], reason=(job or {}).get("reason") or "", app_version=__version__)
+        except ValueError as err:
+            return {"ok": False, "why": str(err)}
+        self._logged(e["path"], r)
+        from collections import Counter
+        return {"ok": True, "marks": dict(Counter(g["label"] for g in r["regions"])), "piece": any(g["label"] == "piece" for g in r["regions"])}
 
     def review_get(self, path: str):
         from calibration import learn
@@ -671,11 +829,13 @@ class Api:
 
     def _attach_version(self, path: str, version: Path):
         from calibration import learn
-        pair = self._finished_pair(path)
+        pair = self._review_pair(path)
         if pair is None:
-            return {"ok": False, "why": "This photo isn't finished yet."}
+            return {"ok": False, "why": "This photo isn't finished yet, and the tool hasn't stopped on it."}
+        lib = tuple(Path(self.folders[k]) for k in ("library_raw", "library_final") if self.folders.get(k))
         try:
-            r = learn.attach_version(Path(self.folders["reviews"]), *pair, version, self.cfg, __version__)
+            r = learn.attach_version(Path(self.folders["reviews"]), *pair, version, self.cfg, __version__,
+                                     library=lib if len(lib) == 2 else None)
         except ValueError as e:
             return {"ok": False, "why": str(e)}
         return {"ok": True, "review": self._logged(path, r), "version": self._version_thumb(path)}
@@ -961,15 +1121,26 @@ def selftest() -> int:
     learn.save_review(root, raws[0], finished, cfg, verdict="needs_work", tags=["too_big"], note="", app_version=__version__)
     rv = learn.attach_version(root, raws[0], finished, finished, cfg, __version__)
     reviewed = bool(rv["sanal"]["fill"]) and learn.summary(learn.all_reviews(root), cfg)["reviews"] == 1
+    # 0.13.0: marks painted on a photo are kept, the piece he outlined is used, and every answer is plain JSON.
+    from image_engine import align
+    strokes = [{"label": "piece", "r": 0.03, "pts": [[0.375, 0.5], [0.625, 0.5]]}]
+    learn.save_feedback(root, raws[1], None, cfg, tags=["piece_missed"], note="", regions=strokes, on="raw", reason="", app_version=__version__)
+    hint = learn.piece_hint(root, raws[1], img, cfg)
+    marked = (hint is not None and bool(hint.any()) and align.align_and_crop(img, cfg, hint=hint).subject is not None
+              and bool(json.dumps(_plain({"a": np.float32(1), "b": float("nan"), "c": {1}}), allow_nan=False)))
     held = process_one(raws[0], cfg, folders, hold=True)["status"] == "review"  # waits for the reflection check
-    ok = (fixed and learned and reviewed and held and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
+    ok = (fixed and learned and reviewed and marked and held and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
           and "IMG_0001 edited.webp" in exports and "SELF-1.5_1.webp" in exports
           and again == {"new": 0, "already_finished": 2, "ignored": 2} and UI_INDEX.exists())
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
-          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} learned={bool(learned)} reviews={reviewed} held={held} sku={labelled} config={CONFIG_DEFAULT}")
+          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} learned={bool(learned)} reviews={reviewed} marks={marked} held={held} sku={labelled} config={CONFIG_DEFAULT}")
     if not ok:
         print(json.dumps(feedback_log.read_recent(Path(folders["logs"])), indent=1))
     return 0 if ok else 1
+
+
+for _name in [n for n, f in vars(Api).items() if callable(f) and not n.startswith("_")]:
+    setattr(Api, _name, _guard(vars(Api)[_name]))
 
 
 def main():
@@ -978,10 +1149,10 @@ def main():
     import webview
 
     api = Api()
-    api.window = webview.create_window(
+    api.window = _hidden(webview.create_window(
         "Parakkat Image Editor", url=str(UI_INDEX), js_api=api,
         width=1180, height=820, min_size=(940, 640), background_color="#0f0e0c",
-    )
+    ))
     webview.start()
 
 

@@ -383,9 +383,10 @@ def find_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, tcfg:
     return found[:fc["cap"]]
 
 
-def product_and_size(image: np.ndarray, cfg: dict, floor_y: int | None, body_height: int) -> tuple[np.ndarray, float]:
-    """The product (above the floor line) and its size, as the fix works on them."""
-    product = subject_mask(image, cfg)
+def product_and_size(image: np.ndarray, cfg: dict, floor_y: int | None, body_height: int,
+                     subject: np.ndarray | None = None) -> tuple[np.ndarray, float]:
+    """The product (above the floor line) and its size, as the fix works on them (`subject`: as outlined by Sanal)."""
+    product = subject_mask(image, cfg) if subject is None else subject.copy()
     if floor_y is not None:
         product[floor_y:] = 0
     x, y, w, h = cv2.boundingRect(product)

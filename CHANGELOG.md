@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.13.0 — mark areas and give feedback, add your own version, and a sturdier Fix reflections (2026-12-15)
+
+Feedback from Sanal (relayed): *Fix reflections* sometimes showed no product, and
+*Needs your eyes* gave no way to say what is wrong, point at it, or show his own
+retouch of the photo.
+
+- **Give feedback and mark areas.** On a photo in *Needs your eyes* (and via *Mark
+  areas…* in a finished photo's window): paint *the whole piece*, *something is wrong
+  here*, *a black reflection* or *fine as it is* on the photo (same zoom and brush as
+  the reflection window), tick what is wrong (*part of the piece not found*, *crop or
+  position is wrong*, *piece is dark or black*, plus the usual size/gold/clean-up
+  tags), add a note, *Save feedback*. Saved with the photo (`review.json` `regions`,
+  `highlights.jpg`), counted in *Reviews & learning*, and sent in *Send reviews*.
+- **The tool uses the piece you outline.** *The whole piece* strokes become the piece
+  mask for that photo; *Save and try again* edits it again on your outline (alignment,
+  retouch, reflection finder and catalogue check all use it, and so does *Fix
+  reflections* afterwards). Tested on a pale piece the tool cannot find alone.
+- **Add my version…** is on each *Needs your eyes* card, in the marking window and in the
+  compare header. For a photo the tool stopped on there is no tool photo to compare with:
+  his version alone sets the size and place target for that kind of piece, and the raw
+  and his version are copied into the raw/final library the calibration reads.
+- **Fix reflections is sturdier.** Every call from the page is made plain JSON-safe
+  (a numpy number or NaN in any answer used to make the whole call fail silently:
+  the likely cause of a blank window) and any failure now shows a message and is logged
+  (*Share logs*); a missing original photo says so; the *Finish* button can no longer
+  fall below the visible window, and the photo no longer depends on `aspect-ratio`.
+  The save bar of the check and marking windows stays on screen at the smallest window.
+- **Startup.** pywebview was left to walk the whole native object graph of the window
+  looking for functions to give the page (seconds on Windows; the Cocoa objects on a
+  Mac). The window and job database are now marked so it skips them.
+- Tests: 65 (11 new for marks, feedback, versions, outline, JSON safety and the
+  startup walk). Driven with real mouse input in Edge and WebKit at 1180×820 and
+  940×640, and through the real pywebview window on Windows. Not yet run on a Mac.
+
 ## 0.12.0 — reflections blend into the metal, zoom and paint, and the tool learns from Sanal (2026-12-15)
 
 Feedback from Sanal (relayed): a removed reflection came out as a patch, not

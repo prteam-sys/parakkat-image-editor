@@ -47,7 +47,12 @@ TAGS = {  # id: the words on the button
     "specks_left": "Black specks left", "detail_lost": "Detail lost", "reflection_left": "Camera reflection left",
     "floor_too_strong": "Floor reflection too strong", "floor_too_weak": "Floor reflection too weak",
     "background": "Background not clean", "cut_off": "Piece cut off",
+    "piece_missed": "Part of the piece not found", "wrong_crop": "Crop or position is wrong",
+    "dark_piece": "Piece is dark or black",
 }
+# What he can point at on a photo (Needs your eyes, or a finished photo): colour, words.
+REGION_LABELS = {"problem": "Something is wrong here", "reflection": "A black reflection",
+                 "keep": "Fine as it is", "piece": "The whole piece"}
 _STEPS = {"too_big": ("fill", -1), "too_small": ("fill", 1), "too_high": ("centre", 1), "too_low": ("centre", -1),
           "gold_too_dark": ("lift", 1), "gold_too_bright": ("lift", -1),
           "floor_too_weak": ("shadow", 1), "floor_too_strong": ("shadow", -1)}
@@ -111,23 +116,24 @@ def _write(d: Path, review: dict) -> None:
     tmp.replace(d / "review.json")
 
 
-def _start(root: Path, raw: Path, finished: Path, cfg: dict, app_version: str) -> tuple[Path, dict]:
-    """The review's folder, holding the raw and the tool's photo as seen now."""
+def _start(root: Path, raw: Path, finished: Path | None, cfg: dict, app_version: str) -> tuple[Path, dict]:
+    """The review's folder, holding the raw and the tool's photo as seen now (none when the tool
+    stopped on this photo: then there is no tool photo, and nothing of the tool's to measure)."""
     d = review_dir(root, raw)
     d.mkdir(parents=True, exist_ok=True)
     review = load(root, raw) or {"raw": str(raw), "name": raw.name, "verdict": None, "tags": [], "note": "", "sanal": None}
     if not any(d.glob("raw.*")):
         shutil.copy2(raw, d / f"raw{raw.suffix.lower()}")
-    shutil.copy2(finished, d / f"tool{finished.suffix.lower()}")
     sku = naming.label_sku(raw.name, cfg)
+    review.update({"sku": sku, "kind": align.kind_of(cfg, sku) or "other", "app_version": app_version, "ts": time.time()})
+    if finished is None:
+        return d, review
+    shutil.copy2(finished, d / f"tool{finished.suffix.lower()}")
     tool = read_image(finished)
     fr = framing_of(tool, cfg) if tool is not None else None
-    review.update({
-        "sku": sku, "kind": align.kind_of(cfg, sku) or "other", "app_version": app_version, "ts": time.time(),
-        # ponytail: lift as set now, not when the photo was made; differs only if changed in between
-        "tool": {"fill": fr and fr[0], "centre": fr and fr[1], "lift": cfg["retouch"]["reflection_lift"]["strength"],
-                 "shadow": cfg["retouch"]["reflection_fade"].get("strength", 1.0)},
-    })
+    # ponytail: lift as set now, not when the photo was made; differs only if changed in between
+    review["tool"] = {"fill": fr and fr[0], "centre": fr and fr[1], "lift": cfg["retouch"]["reflection_lift"]["strength"],
+                      "shadow": cfg["retouch"]["reflection_fade"].get("strength", 1.0)}
     return d, review
 
 
@@ -142,8 +148,10 @@ def save_review(root: Path, raw: Path, finished: Path, cfg: dict, *, verdict: st
     return review
 
 
-def attach_version(root: Path, raw: Path, finished: Path, version: Path, cfg: dict, app_version: str) -> dict:
-    """Sanal's own retouch of this photo: kept beside the tool's, and measured."""
+def attach_version(root: Path, raw: Path, finished: Path | None, version: Path, cfg: dict, app_version: str,
+                   library: tuple[Path, Path] | None = None) -> dict:
+    """Sanal's own retouch of this photo: kept beside the tool's (if it made one), measured, and the raw
+    and his version also go into the raw/final library the calibration reads (`library` = its two folders)."""
     mine, raw_img = read_image(version), read_image(raw)
     if mine is None:
         raise ValueError("Couldn't open that photo.")
@@ -157,7 +165,101 @@ def attach_version(root: Path, raw: Path, finished: Path, version: Path, cfg: di
     review["sanal"] = {"file": version.name, "fill": fr and fr[0], "centre": fr and fr[1]}
     review["verdict"] = "needs_work"  # he made his own: the tool's wasn't right as it was
     _write(d, review)
+    if library:
+        tag = hashlib.sha1(str(raw).encode("utf-8")).hexdigest()[:8]
+        for folder, src, name in ((library[0], raw, f"{raw.stem} {tag}{raw.suffix.lower()}"),
+                                  (library[1], version, f"{raw.stem} {tag}{version.suffix.lower()}")):
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, folder / name)
+            except OSError:
+                pass  # the pair is in the review folder anyway
     return review
+
+
+# ---------------- pointing at parts of a photo ----------------
+def clean_regions(regions) -> list[dict]:
+    """Strokes he painted, kept only if well formed: {label, r (share of the photo's width), pts [[x, y]...] as shares}."""
+    out = []
+    for g in list(regions or [])[:200]:
+        try:
+            label = g["label"]
+            pts = [[min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))] for x, y in g["pts"][:4000]]
+            r = min(0.2, max(0.0005, float(g["r"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if label in REGION_LABELS and pts:
+            out.append({"label": label, "r": round(r, 5), "pts": [[round(x, 4), round(y, 4)] for x, y in pts]})
+    return out
+
+
+def region_mask(regions: list[dict], shape: tuple[int, int], label: str) -> np.ndarray:
+    """The strokes of one label as a mask of the photo's size (0/255)."""
+    h, w = shape
+    mask = np.zeros((h, w), np.uint8)
+    for g in regions:
+        if g["label"] != label:
+            continue
+        r = max(1, round(g["r"] * w))
+        pts = [(round(x * (w - 1)), round(y * (h - 1))) for x, y in g["pts"]]
+        for k, p in enumerate(pts):
+            cv2.circle(mask, p, r, 255, -1)
+            if k:
+                cv2.line(mask, pts[k - 1], p, 255, 2 * r)
+    return mask
+
+
+_COLOURS = {"problem": (60, 60, 255), "reflection": (214, 43, 255), "keep": (80, 200, 80), "piece": (255, 160, 40)}  # BGR
+
+
+def render_highlights(img: np.ndarray, regions: list[dict]) -> np.ndarray:
+    """The photo with each labelled stroke tinted over it, for whoever reads the review."""
+    out = img.astype(np.float32)
+    for label, colour in _COLOURS.items():
+        m = cv2.GaussianBlur(region_mask(regions, img.shape[:2], label), (0, 0), 1.5).astype(np.float32)[..., None] / 255.0
+        out = out * (1 - 0.55 * m) + np.array(colour, np.float32) * 0.55 * m
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def save_feedback(root: Path, raw: Path, finished: Path | None, cfg: dict, *, tags: list, note: str, regions,
+                  on: str, reason: str, app_version: str) -> dict:
+    """What he said about a photo the tool stopped on (or any finished one): the marks he painted on it
+    (`on` = "raw" or "finished", the picture they were painted on), what is wrong, and a note."""
+    d, review = _start(root, raw, finished, cfg, app_version)
+    regions = clean_regions(regions)
+    review.update({"verdict": "needs_work", "tags": [t for t in tags if t in TAGS], "note": (note or "").strip(),
+                   "regions": regions, "regions_on": on if on in ("raw", "finished") else "raw", "stopped": reason or None})
+    base = read_image(next(d.glob("tool.*"), None) if on == "finished" and finished is not None else next(d.glob("raw.*")))
+    if base is not None:
+        small = base if max(base.shape[:2]) <= 1600 else cv2.resize(
+            base, None, fx=1600 / max(base.shape[:2]), fy=1600 / max(base.shape[:2]), interpolation=cv2.INTER_AREA)
+        cv2.imencode(".jpg", render_highlights(small, regions), [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tofile(str(d / "highlights.jpg"))
+        if regions and review.get("regions_on") == "raw":
+            piece = region_mask(regions, base.shape[:2], "piece")
+            if piece.any():  # how close the tool's own find of the piece was to what he outlined (for the log)
+                found = align.subject_mask(base, cfg) > 0
+                outlined = cv2.morphologyEx(piece, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)) > 0
+                review["piece_overlap"] = round(float((found & outlined).sum() / max(1, (found | outlined).sum())), 3)
+    _write(d, review)
+    return review
+
+
+def piece_hint(root: Path, raw: Path, bgr: np.ndarray, cfg: dict) -> np.ndarray | None:
+    """Where he said the piece is (stroked "The whole piece" on the raw): the parts of a looser find of
+    the backdrop's difference that his strokes touch, plus his strokes themselves. None if he did not."""
+    r = load(root, raw)
+    if not r or r.get("regions_on", "raw") != "raw":
+        return None
+    strokes = region_mask(r.get("regions") or [], bgr.shape[:2], "piece")
+    if not strokes.any():
+        return None
+    loose = {**cfg, "alignment": {**cfg["alignment"], "background_diff_threshold": 6}}
+    found = align.subject_mask(bgr, loose)
+    n, lab = cv2.connectedComponents(found)
+    hit = np.unique(lab[(strokes > 0) & (found > 0)])
+    keep = np.isin(lab, hit[hit > 0]).astype(np.uint8) * 255
+    k = max(3, round(0.004 * max(bgr.shape[:2])) | 1)
+    return cv2.morphologyEx(np.maximum(keep, strokes), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
 
 
 # ---------------- learning ----------------
@@ -294,6 +396,17 @@ def propose_reflections(ev: dict, cfg: dict) -> list[dict]:
     return out
 
 
+def pointed_counts(reviews: list[dict]) -> dict:
+    """What he has pointed at on photos, and how many photos the tool stopped on that he gave feedback or his own version for."""
+    from collections import Counter
+    marked = [r for r in reviews if r.get("regions")]
+    by = Counter(g["label"] for r in marked for g in r["regions"])
+    overlaps = sorted(r["piece_overlap"] for r in marked if r.get("piece_overlap") is not None)
+    return {"photos": len(marked), "areas": sum(by.values()), "by_label": [{"label": REGION_LABELS[k], "n": n} for k, n in by.most_common()],
+            "stopped": sum(1 for r in reviews if r.get("stopped") is not None or r.get("tool") is None),
+            "outline_match": overlaps[len(overlaps) // 2] if overlaps else None}
+
+
 def summary(reviews: list[dict], cfg: dict, touchups: list[dict] = ()) -> dict:
     done = [r for r in reviews if r.get("verdict")]
     by_version: dict = {}
@@ -318,6 +431,7 @@ def summary(reviews: list[dict], cfg: dict, touchups: list[dict] = ()) -> dict:
         "proposals": propose(done, cfg) + propose_finder(list(touchups), cfg) + propose_reflections(ev, cfg),
         "finder": finder_counts(list(touchups), cfg),
         "reflections": ev,
+        "pointed": pointed_counts(done),
     }
 
 

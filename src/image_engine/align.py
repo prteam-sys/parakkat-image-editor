@@ -37,6 +37,7 @@ class AlignResult:
     pieces: int = 0
     floor_y: int | None = None  # canvas row where the product meets a glossy floor
     body_height: int = 0  # canvas px from the product's top to the floor (or its bottom)
+    subject: np.ndarray | None = None  # the piece as Sanal outlined it, on the canvas (0/255); None = the tool's own find
 
 
 def background_color(bgr: np.ndarray, border_px: int) -> np.ndarray:
@@ -172,8 +173,11 @@ def framing(cfg: dict, sku: str | None) -> dict:
     return {**acfg, "target_fill_ratio": kind["target_fill_ratio"], "body_centre_y": kind["body_centre_y"]}
 
 
-def align_and_crop(bgr: np.ndarray, cfg: dict, sku: str | None = None) -> AlignResult:
+def align_and_crop(bgr: np.ndarray, cfg: dict, sku: str | None = None, hint: np.ndarray | None = None) -> AlignResult:
+    """`hint`: a mask (0/255, the photo's size) of where the piece is, drawn by Sanal on a photo the tool stopped on;
+    used in place of the tool's own find of the piece."""
     acfg = framing(cfg, sku)
+    subject = (lambda im: subject_mask(im, cfg)) if hint is None else (lambda im: hint)  # `hint` is turned with the photo below
     canvas_w, canvas_h = acfg["canvas_size_px"]
     target_fill = acfg["target_fill_ratio"]
     max_rot = acfg["max_rotation_correction_deg"]
@@ -185,13 +189,13 @@ def align_and_crop(bgr: np.ndarray, cfg: dict, sku: str | None = None) -> AlignR
         # hand and left a visible grey box mid-frame.
         # Only off the product: a global Levels also darkened and shifted the
         # product's own colour (the owner's rule: colour stays as shot).
-        keep = cv2.GaussianBlur(subject_mask(bgr, cfg), (0, 0), 2).astype(np.float32)[..., None] / 255.0
+        keep = cv2.GaussianBlur(subject(bgr), (0, 0), 2).astype(np.float32)[..., None] / 255.0
         levels = (bgr.astype(np.float32) - bg) * (255.0 / (255.0 - bg))
         bgr = np.clip(np.round(levels * (1 - keep) + bgr * keep), 0, 255).astype(np.uint8)
         bg = np.zeros(3)
     bg_fill = tuple(int(c) for c in bg)
 
-    pieces = product_pieces(subject_mask(bgr, cfg), cfg)
+    pieces = product_pieces(subject(bgr), cfg)
     total_area = sum(cv2.contourArea(c) for c in pieces)
     if not pieces or total_area < (bgr.shape[0] * bgr.shape[1] * acfg["min_subject_area_ratio"]):
         # Nothing confidently distinguishable from the background.
@@ -223,7 +227,9 @@ def align_and_crop(bgr: np.ndarray, cfg: dict, sku: str | None = None) -> AlignR
                                  borderMode=cv2.BORDER_CONSTANT, borderValue=bg_fill)
         rotation_applied = correction
         # Re-detect on the straightened image for an accurate crop box.
-        pieces = product_pieces(subject_mask(working, cfg), cfg)
+        if hint is not None:
+            hint = cv2.warpAffine(hint, M, (w, h), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        pieces = product_pieces(subject(working), cfg)
         if not pieces:
             return AlignResult(image=bgr, confidence=0.0, rotation_deg=0.0, fill_ratio=0.0,
                                notes="lost_subject_after_rotation")
@@ -294,6 +300,12 @@ def align_and_crop(bgr: np.ndarray, cfg: dict, sku: str | None = None) -> AlignR
     confidence -= min(0.3, fill_error * 2.0)
     confidence = max(0.0, min(1.0, confidence))
 
+    subj = None
+    if hint is not None:  # the outline carried onto the canvas the same way the photo was, for the steps after this one
+        grown = cv2.dilate(piece_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+        part = cv2.resize(cv2.bitwise_and(hint, grown)[y:y + h, x:x + w], (new_w, new_h), interpolation=cv2.INTER_NEAREST)
+        subj = np.zeros((canvas_h, canvas_w), np.uint8)
+        subj[max(0, oy):max(0, oy) + ch, max(0, ox):max(0, ox) + cw] = part[sy:sy + ch, sx:sx + cw]
     return AlignResult(
         image=canvas,
         confidence=round(confidence, 3),
@@ -303,4 +315,5 @@ def align_and_crop(bgr: np.ndarray, cfg: dict, sku: str | None = None) -> AlignR
         pieces=len(pieces),
         floor_y=floor_y,
         body_height=round(body_h * scale),
+        subject=subj,
     )

@@ -60,6 +60,11 @@ def log_touchup(logs_dir: Path, *, file_path: str, clicks: list, marks: list = (
                        "saved": saved})
 
 
+def log_error(logs_dir: Path, *, where: str, error: str, trace: str = "") -> None:
+    """A call from the page that failed (the page was told; this is for whoever fixes it)."""
+    _append(logs_dir, {"type": "error", "ts": time.time(), "where": where, "error": error[:400], "trace": trace[-1500:]})
+
+
 def log_review(logs_dir: Path, *, file_path: str, verdict: str, tags: list, note: str, version: bool) -> None:
     """Sanal's review of a finished photo (the full record, photos included,
     is in the reviews folder)."""

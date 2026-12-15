@@ -158,7 +158,9 @@ GUIDE_HTML = """
   automatically</i> is on: drop photos into the folder and they get done.</li>
   <li><b>Needs your eyes</b> lists anything the tool wasn't sure about, with the
   reason. Nothing is saved for those. Fix it by hand and press <i>Done, I fixed
-  it</i>, or press <i>Try again</i>.</li>
+  it</i>, or press <i>Try again</i>. To help the tool learn, press <i>Give feedback
+  &amp; mark areas</i> (paint where the piece is or what is wrong, and say why) or
+  <i>Add my version&hellip;</i> (your own retouched photo of the same shot).</li>
 </ol>
 
 <h3>What the tool changes</h3>
@@ -182,6 +184,14 @@ and press <i>Save review</i>. If you retouch a photo yourself, press <i>Add my v
 and pick your file. In <i>Reviews &amp; learning</i> the tool suggests changes once enough
 reviews agree; press <i>Use this</i> to make new photos come out that way, or
 <i>Undo the last change</i>. <i>Send reviews</i> packs them up for the next update.</p>
+<p><b>Mark areas and feedback</b>: on a photo in <i>Needs your eyes</i> (or <i>Mark areas&hellip;</i>
+in a finished photo's window) pick what a mark means &mdash; <i>The whole piece</i>, <i>Something is
+wrong here</i>, <i>A black reflection</i> or <i>Fine as it is</i> &mdash; and paint it on the photo (zoom
+with the wheel, <i>Move</i> drags). Tick what is wrong, add a note and press <i>Save feedback</i>:
+it is saved with the photo and travels in <i>Send reviews</i>. Paint <i>The whole piece</i> over a photo
+the tool couldn't find the piece on and press <i>Save and try again</i>: the photo is edited again
+using your outline. <i>Add my version&hellip;</i> keeps your own retouch beside it; the tool learns
+the size and place from it.</p>
 <p><b>Big black camera reflections</b> (the camera or the photographer mirrored as a
 black shape on polished gold): after the tool retouches a photo, a window opens with
 the photo and the black patches it thinks are reflections outlined in
