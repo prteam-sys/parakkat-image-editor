@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.12.0 — reflections blend into the metal, zoom and paint, and the tool learns from Sanal (2026-12-15)
+
+Feedback from Sanal (relayed): a removed reflection came out as a patch, not
+blended into the piece; he wants to zoom in and pick the patches himself; and
+the tool should learn from his picks, so it removes similar patches next time
+without him fixing each one.
+
+- **The fill carries on the metal instead of pasting a patch.** The cause: the
+  old fill was a flat matte slab (a membrane pinned to a heavily blurred tone),
+  with a hard edge and a dark band that did not fade at the edge. Now the hole is
+  rebuilt as a thin plate (`touchup.solver`, `biharmonic`) that carries the
+  shading of the metal on into it, matched to the metal's difference at the very
+  edge (`edge_decay`), the dark band is tapered to nothing at the edge (`taper`) and
+  the blend is wide and distance-based (`feather`, `feather_frac`); the result is
+  held inside the range of the metal around it. The change in lightness across the
+  fill and its edge is under 3.5 L* per pixel (the black itself stepped by 8). Against
+  Sanal's 13 matched repaints the tone error is about the same as before (3.2 L*
+  against 3.0), so the gain is in how it reads, checked by eye on a bangle, a
+  Ganesha back, an X ring and a trunk. Other dark outlines still waiting do not tint
+  a fill (`ignore`).
+- **Zoom in and choose the patch yourself.** The window has *Pick*, *Paint* and
+  *Move*, a brush size, − / + / Fit and a zoom readout; mouse wheel or pinch
+  zooms, Space or *Move* drags the photo (`+ - 0 P B H`, arrows and Esc work too).
+  Zoomed in, the photo is sharpened from the full-size crop (`touchup_region`).
+  *Paint* takes exactly the area painted, whatever its darkness, plus a soft edge
+  (`touchup_paint`, `select_in_outline(exact=True)`); strokes that touch join one
+  outline; an opening onto the backdrop is still refused. *Fix reflections* on a
+  finished photo now opens this same window for that photo.
+- **The tool learns which patches he removes.** Every outline shown (kept or
+  removed) and every black he points at is logged with its measurements, and a
+  small model (a ridge logistic regression on width, area, darkness, tint,
+  neutral-ness, lit ring, shape, place; no new dependency, `calibration/reflection_model.py`)
+  learns from them, starting from the 43 outlines of his 14 hand-edited photos.
+  A patch he removed (or left) on the same design at the same place outranks the
+  model. Outlines that look like ones he removed are **amber** and say so.
+- **Trusted only as far as it has proved.** Replaying his decisions in order, the
+  tool measures what it would have got right: it may *pick* for him (he can
+  untick) once it would have been right 85% of the time over at least 8 of his
+  decisions, and *finish a photo without his check* at 95% over 30. Neither is
+  turned on by itself: *Reviews & learning* offers each (*Use this*) only when
+  earned, and the mode in force falls back if it stops being earned
+  (`learning.reflections`). Measured so far on the 14 photos alone, the model
+  separates the two kinds (AUC about 0.8) but is right only 50-75% of the time
+  at high confidence, so by default it suggests; it learns the rest from his own
+  decisions.
+- Not built or proven: real Mac pointer capture and trackpad zoom, and the model on
+  Sanal's real new photos.
+
 ## 0.11.0 — more black reflections found, SKU as a later step, pick the folder (2026-12-14)
 
 Feedback from Sanal (relayed): the tool recognises some black reflections but

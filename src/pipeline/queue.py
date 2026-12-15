@@ -33,6 +33,7 @@ from PIL import Image, ImageCms
 
 from app import feedback_log
 from image_engine import align, retouch, export, fidelity, naming, touchup
+from calibration import reflection_model
 from pipeline import held
 from pipeline.state import JobStateDB
 
@@ -154,10 +155,26 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
 
     # Likely black reflections left on the gold: Sanal is shown them, outlined, to pick which to remove.
     product, size = touchup.product_and_size(retouch_result.image, cfg, align_result.floor_y, align_result.body_height)
-    marks = touchup.find_reflections(retouch_result.image, product, size, cfg["touchup"], cfg["retouch"]["reflection_lift"])
+    canvas = retouch_result.image
+    marks = touchup.find_reflections(canvas, product, size, cfg["touchup"], cfg["retouch"]["reflection_lift"])
+    auto_removed = 0
+    if marks and hold and folders.get("logs"):
+        # What the tool has learned from Sanal about patches like these. In `auto` mode (only while
+        # his own decisions still show it earns it), a photo whose every outline is one it is sure
+        # of is finished without waiting for his check.
+        state = reflection_model.current(Path(folders["logs"]).expanduser(), cfg)
+        for m, sc in zip(marks, reflection_model.score(marks, str(path), state, cfg)):
+            m.update(sc)
+        if state["mode"] == "auto" and all(m["p"] >= cfg["learning"]["reflections"]["auto_p"] for m in marks):
+            tcfg, lcfg = cfg["touchup"], cfg["retouch"]["reflection_lift"]
+            for k, m in enumerate(marks):
+                others = [o["mask"] for o in marks[k + 1:]]
+                ignore = np.logical_or.reduce(others) if others else None
+                canvas = touchup.fill_reflection(canvas, m["mask"], product, size, tcfg, lcfg, seed=k, ignore=ignore)
+            auto_removed, marks, hold = len(marks), [], False
     if hold and folders.get("held"):  # the pop-up opens from this, without redoing the edit
-        held.save(Path(folders["held"]).expanduser(), path, retouch_result.image, product, size, marks)
-    written = [] if hold else save_finished(retouch_result.image, path, cfg, folders)
+        held.save(Path(folders["held"]).expanduser(), path, canvas, product, size, marks)
+    written = [] if hold else save_finished(canvas, path, cfg, folders)
 
     return {
         "status": "review" if hold else "done",
@@ -169,6 +186,7 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
         "reflections_lifted": retouch_result.lifted_share,
         "specks_healed": retouch_result.specks_healed,
         "reflections_to_check": len(marks),
+        "reflections_removed_auto": auto_removed,
         "fidelity_checked": fid is not None,
         "fidelity": None if fid is None else {"matches": fid.good_matches, "ssim": fid.ssim_on_matched_region,
                                               "coverage": fid.coverage},

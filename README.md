@@ -193,7 +193,7 @@ the product into a `With SKU` folder beside the finished photos
 (`pipeline.queue.add_sku`, `export.add_sku_to_exports`, settings `sku_label`);
 the scanner skips that folder, and the finished photos are not touched.
 
-## Black reflections (0.9.0, pop-up in 0.10.0, finder and loop in 0.11.0)
+## Black reflections (0.9.0, pop-up in 0.10.0, finder and loop in 0.11.0, blend, zoom and learning in 0.12.0)
 
 Big black camera reflections on polished gold are found, not fixed, by the
 tool (`touchup.find_reflections`, settings `touchup.find`). Since 0.10.0 a
@@ -201,8 +201,8 @@ retouched photo is held (status `review`, nothing exported) until Sanal has
 seen it in a pop-up: the likely ones are outlined, he taps the ones to remove
 (or taps a black the tool missed, which is outlined for him), and only then
 every size is written (`finish_review.enabled`; *Finish them as they are*
-skips the check). In *Fix reflections* on a finished photo one click still
-fixes each. Since 0.11.0 the finder tries every dark low point the way a
+skips the check). *Fix reflections* on a finished photo (since 0.12.0) opens the
+same window for that photo. Since 0.11.0 the finder tries every dark low point the way a
 tap would (it used to take one point per dark patch and lost reflections that
 touch other dark areas), ranks the outlines by how much lit gold rings them
 and shows the top six; a black it still misses can be tapped, or outlined by
@@ -212,6 +212,15 @@ the pop-up opens at once. On Sanal's own edits, 2 in 5 outlines were areas he pa
 out and the rest were designed darks (cut-outs, crevices), so a person
 decides. His fixes and the outlines he leaves are logged, and *Reviews &
 learning* tunes how much the tool outlines (`touchup.find.dark_below`).
+
+Since 0.12.0 the rebuilt gold blends in (a thin-plate surface matched to the metal
+at the edge, the dark band tapered to nothing, a wide soft blend; settings
+`touchup.solver`, `edge_decay`, `taper`, `feather_frac`), the window zooms (wheel or
+pinch; *Pick*, *Paint*, *Move*), and the tool learns from what he removes and leaves
+(`calibration/reflection_model.py`, `learning.reflections`): outlines that look like
+ones he removed are amber; picking them for him, and finishing a photo without his
+check, are offered in *Reviews & learning* only once replaying his own decisions shows
+the tool would have been right 85% / 95% of the time.
 
 ## Modifying this safely
 

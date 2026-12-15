@@ -482,6 +482,51 @@ def test_likely_reflections_are_outlined_but_not_eyes_openings_or_creases():
     tcfg, lcfg = CFG["touchup"], CFG["retouch"]["reflection_lift"]
     found = touchup.find_reflections(img, product, 760, tcfg, lcfg)
     assert len(found) == 1 and found[0]["mask"][refl].mean() > 0.97, "the reflection, whole, and nothing else"
-    assert set(found[0]["features"]) == {"width", "core_L", "tint", "neutral", "outline", "lit_ring", "area"}
+    assert set(found[0]["features"]) == {"width", "core_L", "tint", "neutral", "outline", "lit_ring", "area",
+                                         "rel_dark", "elong", "cx", "cy"}
     m = found[0]["mask"]
     assert touchup.select_reflection(img, product, 760, found[0]["x"], found[0]["y"], tcfg, lcfg)[0].sum() == m.sum(),         "the outline is exactly what a click there fixes"
+
+
+def test_the_fill_meets_the_surrounding_metal_with_no_patch_edge():
+    """0.12.0: Sanal saw the rebuilt black as a pasted patch. The fill must carry on the metal's own shading
+    to the very edge of the old black: no step in lightness or colour where it meets the gold, and the
+    shading across it keeps going the way it goes on either side (it is not one flat tone)."""
+    from image_engine import touchup
+    img, product, refl, green, hole, gold = _gold_with_reflection()
+    tcfg, lcfg = CFG["touchup"], CFG["retouch"]["reflection_lift"]
+    mask, why = touchup.select_reflection(img, product, 760, 320, 380, tcfg, lcfg)
+    assert why == ""
+    out = touchup.fill_reflection(img, mask, product, 760, tcfg, lcfg)
+    m8 = mask.astype(np.uint8)
+    k = lambda n: np.ones((n, n), np.uint8)
+    on_gold = ~green & (product > 0)
+    just_in = (m8 > 0) & (cv2.erode(m8, k(7)) == 0) & on_gold  # the last few pixels of the old black
+    just_out = (cv2.dilate(m8, k(7)) > 0) & (m8 == 0) & on_gold & (cv2.dilate(green.astype(np.uint8), k(9)) == 0)
+    a, b = _lab(out[just_in]).mean(0), _lab(out[just_out]).mean(0)
+    assert abs(a[0] - b[0]) < 6, f"no step in lightness at the edge: {a[0]:.1f} in, {b[0]:.1f} out"
+    assert abs(np.degrees(np.arctan2(a[2], a[1]) - np.arctan2(b[2], b[1]))) < 5, "nor in colour"
+    inner = cv2.erode(m8, k(15)) > 0
+    assert inner.any() and _lab(out[inner])[:, 0].std() > 0.3, "the inside is not one flat slab: it carries the shading"
+    row = _lab(out[380:381, 262:342])[:, 0]  # across the fill, on the gold side of the enamel
+    assert np.abs(np.diff(row)).max() < 3.5, "the lightness changes smoothly across the fill and its edges (no step)"
+    assert _lab(out[inner]).mean(0)[0] > 0.6 * _lab(img[300:460, 262:288]).mean(0)[0], "a soft shade at most, not a black patch"
+
+
+def test_painted_area_is_taken_exactly_and_still_refuses_an_opening():
+    """0.12.0: with the brush Sanal decides what is black: the painted area is kept whatever its darkness
+    (a dull dark that the finder would not call black), but an opening onto the backdrop is still refused."""
+    from image_engine import touchup
+    img, product, refl, green, hole, gold = _gold_with_reflection()
+    img[560:600, 300:340] = (20, 100, 120)  # a dim gold patch: far from black, the finder would leave it
+    tcfg, lcfg = CFG["touchup"], CFG["retouch"]["reflection_lift"]
+    paint = np.zeros(refl.shape, np.uint8)
+    cv2.rectangle(paint, (305, 565), (334, 594), 1, -1)
+    assert touchup.select_in_outline(img, product, 760, paint > 0, tcfg, lcfg)[0] is None, "a loop judges by darkness"
+    mask, why = touchup.select_in_outline(img, product, 760, paint > 0, tcfg, lcfg, exact=True)
+    assert why == "" and mask[570:590, 310:330].all(), "the brush takes exactly what was painted"
+    assert not mask[:, :290].any() and not mask[:540].any(), "and only that, plus its soft edge"
+    opening = np.zeros(refl.shape, np.uint8)
+    cv2.circle(opening, (600, 450), 40, 1, -1)
+    m2, _ = touchup.select_in_outline(img, product, 760, opening > 0, tcfg, lcfg, exact=True)
+    assert m2 is None or not m2[hole].any(), "painting over the opening does not fill the backdrop"

@@ -363,6 +363,81 @@ def test_photo_waits_for_sanals_check_then_is_finished_with_what_he_picked(tmp_p
     assert not api._hold()
 
 
+def test_zoomed_paint_picks_a_black_exactly_and_what_he_does_is_logged_to_learn_from(tmp_path):
+    """0.12.0: Sanal zooms in (a closer crop of the view), paints a patch the tool missed (taken exactly,
+    joined when strokes touch), and everything he does is logged with the outline's measurements,
+    pointed-at ones marked manual, ready for the tool to learn from."""
+    import json as _json
+    import numpy as np
+    from app.main import Api
+    from calibration import reflection_model
+    from pipeline.queue import process_one
+    from pipeline.state import JobStateDB
+    from tests.test_engine_end_to_end import _gold_with_reflection
+
+    img, *_ = _gold_with_reflection()
+    folder = tmp_path / "in"
+    folder.mkdir()
+    raw = folder / "RAW PGB27-22-091_1.png"
+    cv2.imwrite(str(raw), cv2.copyMakeBorder(img, 150, 150, 350, 350, cv2.BORDER_CONSTANT, value=0))
+    cfg = _json.loads((ROOT / "config" / "settings.default.json").read_text())
+    folders = {"catalogue_masters": str(tmp_path / "none"), "incoming_raw": str(folder), "logs": str(tmp_path / "logs"),
+               "held": str(tmp_path / "held")}
+    db = JobStateDB(tmp_path / "jobs.sqlite3")
+    db.enqueue_if_new(str(raw))
+    res = process_one(raw, cfg, folders, hold=True)
+    db.mark_review(str(raw), res["sku"], _json.dumps(res))
+    api = Api.__new__(Api)
+    api.cfg, api.folders, api.db, api._thumbs, api._touch, api._finish_now = cfg, folders, db, {}, None, False
+
+    opened = api.touchup_open(str(raw))
+    cand = opened["cands"][0]
+    assert {"likely", "pre", "why"} <= set(cand), "every outline says whether it looks like the ones he removes"
+    assert 0.0 <= api._touch["found"][0]["p"] <= 1.0, "scored from the starting rows of Sanal's own edits"
+    assert opened["mode"] == "suggest" and opened["pre"] == [], "with nothing learned yet it only suggests: nothing is picked for him"
+    t = api._touch
+    x0, y0, side = t["crop"]
+
+    # a closer look: the part of the view asked for, at full detail; a sliver is refused
+    near = api.touchup_region(0.3, 0.3, 0.6, 0.6, px=900)
+    assert near["ok"] and near["image"].startswith("data:image/jpeg") and near["box"] == [0.3, 0.3, 0.6, 0.6]
+    assert api.touchup_region(0.3, 0.3, 0.31, 0.6)["ok"] is False
+    assert api.touchup_region(-1, -1, 2, 2)["box"] == [0.0, 0.0, 1.0, 1.0], "clamped to the view"
+
+    # a patch the tool did not outline: dim gold that is nowhere near black. A tap or loop would refuse it.
+    prod = t["product"] > 0
+    ys, xs = np.nonzero(prod)
+    px, py = int(np.median(xs)) + 110, int(np.median(ys)) + 90  # on the metal, clear of the reflection
+    assert prod[py, px] and not t["found"][0]["mask"][py - 30:py + 30, px - 30:px + 30].any()
+    assert api.touchup_probe((px - x0) / side, (py - y0) / side)["ok"] is False, "a tap judges by darkness: gold is refused"
+    fx, fy = (px - x0) / side, (py - y0) / side
+    r = 0.012
+    first = api.touchup_paint([[fx, fy], [fx + 0.01, fy]], r)
+    assert first["ok"] is True and len(first["cands"]) == 2
+    mid = first["id"]
+    painted = t["found"][mid]
+    assert painted["manual"] is True and set(reflection_model.KEYS) <= set(painted["features"]), "measured like any outline"
+    area = int(painted["mask"].sum())
+    assert area > 0 and painted["mask"][py, px] and not painted["mask"][py + 4 * int(r * side) + 12:, :].any()
+    again = api.touchup_paint([[fx + 0.01, fy], [fx + 0.02, fy]], r)
+    assert again["id"] == mid and len(again["cands"]) == 2 and int(t["found"][mid]["mask"].sum()) > area, "touching strokes join"
+    assert api.touchup_paint([[0.01, 0.01], [0.03, 0.02]], 0.01)["ok"] is False, "the backdrop is still refused"
+    assert len(t["found"]) == 2 and t["found"][0].get("manual") is None
+
+    # he removes the painted one and leaves the tool's own outline
+    assert api.touchup_remove([mid])["ok"]
+    done = api.touchup_finish()
+    assert done["ok"] and done["removed"] == 1
+    log = [_json.loads(x) for x in (tmp_path / "logs" / "feedback_log.jsonl").read_text().splitlines()]
+    marks = log[-1]["marks"]
+    assert [(m["manual"], m["fixed"]) for m in marks] == [(False, False), (True, True)], "tool's own: left; his own: removed"
+    assert all(k in m for m in marks for k in reflection_model.KEYS) and marks[0]["p"] is not None
+
+    # and that is what the model learns from: one labelled example per outline, his own marked as pointed-at
+    ex = reflection_model.examples_from_logs(reflection_model.read_touchups(tmp_path / "logs"))
+    assert [(e["y"], e["manual"], e["design"]) for e in ex] == [(0, False, "PGB27-22-091"), (1, True, "PGB27-22-091")]
+
+
 def test_folder_and_photo_pickers_and_the_sku_step(tmp_path, monkeypatch):
     """0.11.0: Sanal picks the folder (or single photos) instead of copying files into a set folder, and the
     SKU is added afterwards as copies, for one photo or for every finished one."""

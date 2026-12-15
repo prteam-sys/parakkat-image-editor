@@ -111,8 +111,10 @@ def select_reflection(bgr: np.ndarray, product: np.ndarray, size_px: float, x: i
 
 
 def select_in_outline(bgr: np.ndarray, product: np.ndarray, size_px: float, outline: np.ndarray,
-                      tcfg: dict, lcfg: dict) -> tuple[np.ndarray | None, str]:
+                      tcfg: dict, lcfg: dict, exact: bool = False) -> tuple[np.ndarray | None, str]:
     """(mask, "") for the black shape inside a loop the person drew around it, or (None, reason).
+    With `exact` the shape is what was painted, nothing is judged by its darkness: the person
+    decided, the tool only keeps off the outline rim and the openings and adds the soft edge.
     For what a tap cannot get (a shape that runs on, or joins other dark areas): the person
     says where, the tool finds the black inside the loop, as dark as its darkest part and
     up to 0.6 of the way to the lit gold around the loop, never the backdrop-black of an
@@ -138,10 +140,15 @@ def select_in_outline(bgr: np.ndarray, product: np.ndarray, size_px: float, outl
         return None, "no_metal"
     lit = float(np.percentile(Ls[ring], tcfg["lit_percentile"]))
     dark = float(np.percentile(Ls[region], 5))
-    if dark > tcfg["drawn_max_dark_vs_lit"] * lit:
-        return None, "not_dark"
     neutral_black = (L < tcfg["backdrop_L"]) & (np.hypot(lab[..., 1], lab[..., 2]) < tcfg["backdrop_chroma"])
-    cand = region & (Ls < dark + tcfg["drawn_level"] * (lit - dark)) & ~neutral_black
+    if exact:
+        if neutral_black[region].mean() > tcfg["max_backdrop_share"]:
+            return None, "opening"
+        cand = region & ~neutral_black
+    else:
+        if dark > tcfg["drawn_max_dark_vs_lit"] * lit:
+            return None, "not_dark"
+        cand = region & (Ls < dark + tcfg["drawn_level"] * (lit - dark)) & ~neutral_black
     if cand.sum() < (0.003 * size_px) ** 2:
         return None, "too_small"
     grow = max(1, round(tcfg["fringe"] * size_px))
@@ -181,9 +188,24 @@ def _membrane(v: np.ndarray, known: np.ndarray, solve: np.ndarray, iters: int) -
     return val
 
 
+def _surface(small: np.ndarray, pin: np.ndarray, hole: np.ndarray, tcfg: dict) -> np.ndarray:
+    """The smooth surface the lit metal around the hole implies. Biharmonic (thin plate)
+    by default: it carries the metal's gradient on into the hole, where the plain membrane
+    flattens it into a matte slab that reads as a patch. The result is kept within the
+    range of the metal around it so it can't overshoot."""
+    if tcfg.get("solver", "biharmonic") != "biharmonic":
+        return _membrane(small, pin, hole, tcfg["iterations"])
+    from skimage.restoration import inpaint_biharmonic
+    img = np.where(pin[..., None], small, 0).astype(np.float64)
+    surf = inpaint_biharmonic(img, hole | ~pin, channel_axis=-1).astype(np.float32)
+    lo, hi = np.percentile(small[pin], 1, axis=0), np.percentile(small[pin], 99, axis=0)
+    return np.clip(surf, lo * 0.9, hi * 1.05)
+
+
 def fill_reflection(bgr: np.ndarray, mask: np.ndarray, product: np.ndarray, size_px: float,
-                    tcfg: dict, lcfg: dict, seed: int = 0) -> np.ndarray:
-    """The masked area rebuilt from the lit metal around it, blended in softly."""
+                    tcfg: dict, lcfg: dict, seed: int = 0, ignore: np.ndarray | None = None) -> np.ndarray:
+    """The masked area rebuilt from the lit metal around it, blended in softly.
+    `ignore`: other dark shapes still to be removed (or kept), which must not tint this fill."""
     ys, xs = np.nonzero(mask)
     m = round(tcfg["context"] * size_px) + 4
     y0, y1 = max(0, ys.min() - m), min(mask.shape[0], ys.max() + m + 1)
@@ -194,6 +216,8 @@ def fill_reflection(bgr: np.ndarray, mask: np.ndarray, product: np.ndarray, size
     lin = _to_linear(sub)
     # Rebuilt from the gold only: enamel or stones next to it must not tint it.
     known = ins & ~msk & (product[roi] > 0)
+    if ignore is not None:
+        known &= ~(ignore[roi] & ~msk)
     gold = known & (_metal(sub, product[roi], lcfg)[1] > 0.5)
     if gold.sum() >= 50:
         known = gold
@@ -206,22 +230,36 @@ def fill_reflection(bgr: np.ndarray, mask: np.ndarray, product: np.ndarray, size
     m_s = cv2.resize(msk.astype(np.float32), sz, interpolation=cv2.INTER_AREA) > 0.01
     # Pinned to the surrounding metal's smooth tone, not its brightest edge:
     # the rim of a reflection is often the highlight, and Sanal paints the
-    # mid-tone gold of the surface instead.
+    # mid-tone gold of the surface instead. Lightly smoothed, so the slope at
+    # the edge is still the metal's own.
     pin = k_s & ~m_s
     small = _local_mean(small, pin.astype(np.float32), max(1.0, tcfg["tone_blur"] * size_px * scale))
-    surf = _membrane(small, pin, m_s, tcfg["iterations"])
+    surf = _surface(small, pin, m_s, tcfg)
     surf = cv2.resize(surf, (msk.shape[1], msk.shape[0]), interpolation=cv2.INTER_CUBIC)
+
+    # No jump at the edge: how far the real neighbours are from the surface fades in over the
+    # first stretch of the hole, so the fill meets the metal exactly where the black stopped.
+    d_in = cv2.distanceTransform(msk.astype(np.uint8), cv2.DIST_L2, 5)
+    half = float(d_in.max())
+    ring = (cv2.dilate(msk.astype(np.uint8), _disk(max(2, round(tcfg["ring"] * size_px)))) > 0) & ~msk & known
+    diff = np.where(ring[..., None], lin - surf, 0).astype(np.float32)
+    sig = max(1.0, tcfg["edge_sigma"] * size_px)
+    den = cv2.GaussianBlur(ring.astype(np.float32), (0, 0), sig)
+    corr = cv2.GaussianBlur(diff, (0, 0), sig) / np.maximum(den, 1e-6)[..., None]
+    surf = surf + corr * (np.clip(den * 4, 0, 1) * np.exp(-d_in / max(1.0, tcfg["edge_decay"] * size_px)))[..., None]
 
     # Keep a soft dark band where the reflection was (a heavily blurred share
     # of its darkness): the camera's shape goes, the polish stays. A flat
     # fill reads as a matte patch; Sanal and pro retouchers keep the band.
-    # Blurred at least as wide as the reflection itself, so its shape never survives.
-    width = 2 * float(cv2.distanceTransform(msk.astype(np.uint8), cv2.DIST_L2, 5).max())
-    sb = max(1.0, tcfg["shade_blur"] * size_px, width)
+    # Blurred at least as wide as the reflection itself, so its shape never survives,
+    # and faded to nothing at its edge so no outline shows.
+    sb = max(1.0, tcfg["shade_blur"] * size_px, 2 * half)
     w_in = ins.astype(np.float32)
     lum_o = _local_mean(lin.mean(axis=2), w_in, sb)
     lum_f = _local_mean(np.where(msk, surf.mean(axis=2), lin.mean(axis=2)), w_in, sb)
-    surf = surf * (np.clip(lum_o / np.maximum(lum_f, 1e-6), 0.02, 1.0) ** tcfg["keep_shade"])[..., None]
+    shade = np.clip(lum_o / np.maximum(lum_f, 1e-6), 0.02, 1.0) ** tcfg["keep_shade"]
+    t = np.clip(d_in / max(1.0, tcfg["taper"] * half), 0, 1)
+    surf = surf * (1 - (1 - shade) * t * t * (3 - 2 * t))[..., None]
 
     # The metal's own grain, as a brightness-only ripple (hue stays exact).
     lum = sub.astype(np.float32).mean(axis=2) / 255.0
@@ -234,14 +272,47 @@ def fill_reflection(bgr: np.ndarray, mask: np.ndarray, product: np.ndarray, size
     fill = np.clip(fill * (1 + noise / np.maximum(fill.mean(axis=2), 0.05))[..., None], 0, 1)
     fill = np.where(fill <= 0.04045, fill / 12.92, ((fill + 0.055) / 1.055) ** 2.4)
 
-    # Blend over a soft edge that reaches just past the dark rim into the lit metal.
-    fr = max(1, round(tcfg["feather"] * size_px))
-    a = cv2.GaussianBlur(cv2.dilate(msk.astype(np.uint8), _disk(fr)).astype(np.float32), (0, 0), fr)
-    a = np.where(msk, 1.0, a)[..., None]
+    # Blend over a soft edge that reaches out into the lit metal, wider for a bigger shape.
+    fw = max(tcfg["feather"] * size_px, tcfg["feather_frac"] * half)
+    d_out = cv2.distanceTransform((~msk).astype(np.uint8), cv2.DIST_L2, 5)
+    f = np.clip(1 - d_out / fw, 0, 1)
+    a = np.where(msk, 1.0, f * f * (3 - 2 * f))[..., None]
     out_lin = a * fill + (1 - a) * lin
     out = bgr.copy()
     out[roi] = (_to_srgb(out_lin)[..., ::-1] * 255 + 0.5).astype(np.uint8)
     return out
+
+
+def outline_features(mask: np.ndarray, scene: dict, product: np.ndarray, size_px: float, lit: float | None = None) -> dict:
+    """What a black patch looks like, as plain numbers (all relative to the piece's size, so a
+    photo's scale doesn't matter): how wide, how big, how dark and how neutral its core is, how
+    much lit gold rings it, how close to the outline it sits, its shape and where on the piece
+    it is. The finder's gates, the learning from what Sanal removes, and the learned model all
+    read these."""
+    rr, er = max(2, round(0.02 * size_px)), max(1, round(0.004 * size_px))
+    H, W = mask.shape
+    ys, xs = np.nonzero(mask)
+    sl = (slice(max(0, ys.min() - rr), min(H, ys.max() + rr + 1)), slice(max(0, xs.min() - rr), min(W, xs.max() + rr + 1)))
+    reg = mask[sl]
+    metal = scene["metal"][sl]
+    lab = scene["lab"][sl]
+    Ls = lab[..., 0]
+    Cs = np.hypot(lab[..., 1], lab[..., 2])
+    if lit is None:
+        lit = float(np.percentile(scene["L"][scene["metal"] > 0.5], 85)) if (scene["metal"] > 0.5).any() else 50.0
+    ring = (cv2.dilate(reg.astype(np.uint8), _disk(rr)) > 0) & ~reg
+    core = cv2.erode(reg.astype(np.uint8), _disk(er)) > 0
+    if core.sum() < 20:
+        core = reg
+    bx, by, bw, bh = cv2.boundingRect(product)
+    (_, _), (rw, rh), _ = cv2.minAreaRect(np.stack([xs, ys], axis=1).astype(np.float32))
+    f = {"width": cv2.distanceTransform(reg.astype(np.uint8), cv2.DIST_L2, 5).max() / size_px,
+         "core_L": np.median(Ls[core]), "tint": np.median(Cs[core] / np.maximum(Ls[core], 1)),
+         "neutral": ((Ls[reg] < 4) & (Cs[reg] < 3)).mean(), "outline": (scene["dist"][sl][ring] < 0.006 * size_px).mean(),
+         "lit_ring": ((metal[ring] > 0.5) & (Ls[ring] > 0.6 * lit)).mean(), "area": reg.sum() / size_px ** 2,
+         "rel_dark": np.median(Ls[core]) / max(lit, 1.0), "elong": min(rw, rh) / max(rw, rh, 1.0),
+         "cx": (xs.mean() - bx) / max(bw, 1), "cy": (ys.mean() - by) / max(bh, 1)}
+    return {k: round(float(v), 3) for k, v in f.items()}
 
 
 def find_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, tcfg: dict, lcfg: dict) -> list[dict]:
@@ -290,8 +361,6 @@ def find_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, tcfg:
     first = np.sort(np.unique(labels[ys[order], xs[order]], return_index=True)[1])[:fc["max_seeds"]]
     seeds = np.stack([ys[order][first], xs[order][first]], axis=1)
 
-    dist_out = scene["dist"][box]
-    rr, er = max(2, round(0.02 * size_px)), max(1, round(0.004 * size_px))
     found, taken = [], np.zeros(ins.shape, bool)
     for sy, sx in seeds:
         x, y = int(sx + ox), int(sy + oy)
@@ -303,24 +372,13 @@ def find_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, tcfg:
         m = mask[box]
         if (m & taken).sum() > 0.3 * m.sum():
             continue
-        ys, xs = np.nonzero(m)
-        sl = (slice(max(0, ys.min() - rr), ys.max() + rr + 1), slice(max(0, xs.min() - rr), xs.max() + rr + 1))
-        reg = mask[box][sl]
-        ring = (cv2.dilate(reg.astype(np.uint8), _disk(rr)) > 0) & ~reg
-        core = cv2.erode(reg.astype(np.uint8), _disk(er)) > 0
-        if core.sum() < 20:
-            core = reg
-        Ls, Cs = L[sl], C[sl]
-        f = {"width": cv2.distanceTransform(reg.astype(np.uint8), cv2.DIST_L2, 5).max() / size_px,
-             "core_L": np.median(Ls[core]), "tint": np.median(Cs[core] / np.maximum(Ls[core], 1)),
-             "neutral": ((Ls[reg] < 4) & (Cs[reg] < 3)).mean(), "outline": (dist_out[sl][ring] < 0.006 * size_px).mean(),
-             "lit_ring": ((metal[sl][ring] > 0.5) & (Ls[ring] > 0.6 * lit)).mean(), "area": reg.sum() / size_px ** 2}
+        f = outline_features(mask, scene, product, size_px, lit)
         if not (f["width"] >= fc["min_width"] and f["area"] >= fc["min_size"] ** 2 and f["core_L"] <= fc["max_core_L"]
                 and f["tint"] >= fc["min_tint"] and f["neutral"] < fc["max_neutral"] and f["outline"] <= fc["max_outline"]
                 and f["lit_ring"] >= fc["min_lit_ring"]):
             continue
         taken |= m
-        found.append({"mask": mask, "x": x, "y": y, "features": {k: round(float(v), 3) for k, v in f.items()}})
+        found.append({"mask": mask, "x": x, "y": y, "features": f})
     found.sort(key=lambda d: -d["features"]["lit_ring"])
     return found[:fc["cap"]]
 

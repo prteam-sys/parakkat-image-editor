@@ -346,9 +346,15 @@ class Api:
         side = min(W, H, round(max(w, h) * 1.1))
         x0 = min(max(0, x + w // 2 - side // 2), W - side)
         y0 = min(max(0, y + h // 2 - side // 2), H - side)
+        from calibration import reflection_model
+        state = reflection_model.current(Path(self.folders["logs"]), self.cfg)
+        for f, sc in zip(found, reflection_model.score(found, path, state, self.cfg)):
+            f.update(sc)  # p, why, likely, pre: what the tool has learned from Sanal about patches like this
         self._touch = {"path": path, "stack": [canvas], "product": product, "crop": (x0, y0, side),
                        "size": size, "clicks": [], "found": found, "marks": [set(range(len(found)))], "batch": []}
-        return {"ok": True, "image": self._touch_view(), "fixes": 0, "marks": self._touch_marks(), "cands": self._touch_cands(),
+        cands = self._touch_cands()
+        return {"ok": True, "image": self._touch_view(), "fixes": 0, "marks": self._touch_marks(), "cands": cands,
+                "pre": [c["id"] for c in cands if c.get("pre")], "mode": state["mode"],
                 "held": job["status"] == "review", "name": Path(path).name,
                 "left": self.db.counts().get("review", 0)}
 
@@ -374,7 +380,8 @@ class Api:
             polys = [[[round(float(px) / side, 4), round(float(py) / side, 4)]
                       for px, py in cv2.approxPolyDP(c, 1.5, True)[:, 0]] for c in cs if len(c) > 2]
             if polys:
-                out.append({"id": i, "polys": polys, "auto": not f.get("manual")})
+                out.append({"id": i, "polys": polys, "auto": not f.get("manual"), "likely": bool(f.get("likely")),
+                            "pre": bool(f.get("pre")), "why": f.get("why", "")})
         return out
 
     def _touch_marks(self) -> list:
@@ -396,11 +403,24 @@ class Api:
         t["clicks"].append({"x": round(fx, 4), "y": round(fy, 4), "result": why or "fixed", "marked": bool(hit)})
         if mask is None:
             return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks()}
-        t["stack"].append(touchup.fill_reflection(img, mask, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"])))
+        t["stack"].append(touchup.fill_reflection(img, mask, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]),
+                                                  ignore=self._pending(set(hit))))
         t["marks"].append(t["marks"][-1] - set(hit))
         t["batch"].append(1)
         return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks(),
                 "cands": self._touch_cands()}
+
+    def _pending(self, taking: set):
+        """The outlined blacks still not removed, except those being taken now: while one is rebuilt,
+        the others (dark too) must not pull its gold down."""
+        t = self._touch
+        left = [t["found"][i]["mask"] for i in t["marks"][-1] if i not in taking]
+        if not left:
+            return None
+        out = left[0].copy()
+        for m in left[1:]:
+            out |= m
+        return out
 
     def touchup_undo(self):
         t = self._touch
@@ -446,18 +466,70 @@ class Api:
         x, y = (int(v) for v in pts.reshape(-1, 2).mean(axis=0)) if len(pts) else (0, 0)
         return self._add_manual(mask, why, x, y)
 
-    def _add_manual(self, mask, why: str, x: int, y: int):
-        """A black Sanal pointed at (by a tap or a loop): outlined and ready to pick, or why not."""
+    def _features(self, mask) -> dict:
+        """The measurements of a black Sanal pointed at, taken on the photo as it was before any fix
+        (the tool's own outlines were measured that way): what the tool learns from his choices."""
+        from image_engine import touchup
+        t = self._touch
+        if "scene" not in t:
+            t["scene"] = touchup.scene_of(t["stack"][0], t["product"], self.cfg["retouch"]["reflection_lift"])
+        return touchup.outline_features(mask, t["scene"], t["product"], t["size"])
+
+    def _add_manual(self, mask, why: str, x: int, y: int, merge: bool = False):
+        """A black Sanal pointed at (by a tap, a loop or paint): outlined and ready to pick, or why not.
+        Painted strokes that touch one he already pointed at join it."""
         t = self._touch
         if mask is None:
             return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "cands": self._touch_cands()}
         for i in t["marks"][-1]:  # already outlined: that one
-            m = t["found"][i]["mask"]
+            f = t["found"][i]
+            m = f["mask"]
             if (m & mask).sum() > 0.3 * min(m.sum(), mask.sum()):
+                if merge and f.get("manual"):
+                    f["mask"] = m | mask
+                    f["features"] = self._features(f["mask"])
                 return {"ok": True, "id": i, "cands": self._touch_cands()}
-        t["found"].append({"mask": mask, "x": x, "y": y, "features": {}, "manual": True})
+        t["found"].append({"mask": mask, "x": x, "y": y, "features": self._features(mask), "manual": True})
         t["marks"][-1] = t["marks"][-1] | {len(t["found"]) - 1}
         return {"ok": True, "id": len(t["found"]) - 1, "cands": self._touch_cands()}
+
+    def touchup_paint(self, points: list, radius: float):
+        """Sanal paints a black exactly (zoomed in, with a brush `radius` wide as a share of the view):
+        the painted area, plus its soft edge, is outlined ready to pick. Nothing is judged by darkness: he decided."""
+        import cv2
+        import numpy as np
+        from image_engine import touchup
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        img = t["stack"][-1]
+        x0, y0, side = t["crop"]
+        r = max(1, round(min(max(float(radius), 0.0005), 0.2) * side))
+        pts = np.array([[x0 + min(1, max(0, float(px))) * side, y0 + min(1, max(0, float(py))) * side]
+                        for px, py in points[:4000]], np.int32).reshape(-1, 2)
+        paint = np.zeros(img.shape[:2], np.uint8)
+        for k, (px, py) in enumerate(pts):
+            cv2.circle(paint, (int(px), int(py)), r, 1, -1)
+            if k:
+                cv2.line(paint, (int(pts[k - 1][0]), int(pts[k - 1][1])), (int(px), int(py)), 1, 2 * r)
+        mask, why = touchup.select_in_outline(img, t["product"], t["size"], paint > 0, self.cfg["touchup"],
+                                              self.cfg["retouch"]["reflection_lift"], exact=True)
+        x, y = (int(v) for v in pts.mean(axis=0)) if len(pts) else (0, 0)
+        return self._add_manual(mask, why, x, y, merge=True)
+
+    def touchup_region(self, x0: float, y0: float, x1: float, y1: float, px: int = 1600):
+        """A closer look: the part of the view between these shares, at full detail (the view itself is
+        a 1000-pixel picture; zoomed in, the page asks for the part on screen)."""
+        t = self._touch
+        if t is None:
+            return {"ok": False}
+        cx, cy, side = t["crop"]
+        a, b = sorted((min(1.0, max(0.0, float(x0))), min(1.0, max(0.0, float(x1)))))
+        c, d = sorted((min(1.0, max(0.0, float(y0))), min(1.0, max(0.0, float(y1)))))
+        if b - a < 0.02 or d - c < 0.02:
+            return {"ok": False}
+        img = t["stack"][-1][cy + round(c * side):cy + round(d * side), cx + round(a * side):cx + round(b * side)]
+        return {"ok": True, "image": _jpeg_url(img, min(2400, max(300, int(px)))), "box": [a, c, b, d]}
 
     def touchup_remove(self, ids: list):
         """Removes the outlined blacks Sanal picked (each rebuilt in the piece's own gold), as one step for Undo."""
@@ -473,7 +545,8 @@ class Api:
         img = t["stack"][-1]
         for k, i in enumerate(ids):
             f = t["found"][i]
-            img = touchup.fill_reflection(img, f["mask"], t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]) + k)
+            img = touchup.fill_reflection(img, f["mask"], t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]) + k,
+                                          ignore=self._pending(set(ids[:k + 1])))
             t["clicks"].append({"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4),
                                 "result": "fixed", "marked": not f.get("manual")})
         t["stack"].append(img)
@@ -499,7 +572,8 @@ class Api:
         t = self._touch
         x0, y0, side = t["crop"]
         marks = [{"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4),
-                  "fixed": i not in t["marks"][-1], **f["features"]} for i, f in enumerate(t["found"]) if not f.get("manual")]
+                  "fixed": i not in t["marks"][-1], "manual": bool(f.get("manual")), "p": f.get("p"),
+                  "pre": bool(f.get("pre")), **f["features"]} for i, f in enumerate(t["found"])]
         feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"], marks=marks, saved=saved)
 
     def touchup_finish(self):
@@ -874,6 +948,13 @@ def selftest() -> int:
     m, _ = touchup.select_reflection(disc, prod, 340, 200, 200, tc, lc)
     fixed = (m is not None and touchup.fill_reflection(disc, m, prod, 340, tc, lc)[200, 200].mean() > 60
              and len(touchup.find_reflections(disc, prod, 340, tc, lc)) == 1)
+    # 0.12.0: a painted area is taken exactly, and the tool starts out knowing Sanal's hand edits.
+    from calibration import reflection_model
+    brush = np.zeros(disc.shape[:2], np.uint8)
+    cv2.circle(brush, (120, 200), 15, 1, -1)
+    painted, _ = touchup.select_in_outline(disc, prod, 340, brush > 0, tc, lc, exact=True)
+    learned = (painted is not None and painted[200, 120] and reflection_model.evidence([], cfg)["mode_now"] == "suggest"
+               and reflection_model.fit(reflection_model.prior_examples(), cfg) is not None)
     # Reviews: a review and "his version" (the finished photo itself) are kept and measured.
     from calibration import learn
     root, finished = Path(folders["reviews"]), shoot / "SELF-1.5_1.webp"
@@ -881,11 +962,11 @@ def selftest() -> int:
     rv = learn.attach_version(root, raws[0], finished, finished, cfg, __version__)
     reviewed = bool(rv["sanal"]["fill"]) and learn.summary(learn.all_reviews(root), cfg)["reviews"] == 1
     held = process_one(raws[0], cfg, folders, hold=True)["status"] == "review"  # waits for the reflection check
-    ok = (fixed and reviewed and held and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
+    ok = (fixed and learned and reviewed and held and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
           and "IMG_0001 edited.webp" in exports and "SELF-1.5_1.webp" in exports
           and again == {"new": 0, "already_finished": 2, "ignored": 2} and UI_INDEX.exists())
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
-          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} reviews={reviewed} held={held} sku={labelled} config={CONFIG_DEFAULT}")
+          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} learned={bool(learned)} reviews={reviewed} held={held} sku={labelled} config={CONFIG_DEFAULT}")
     if not ok:
         print(json.dumps(feedback_log.read_recent(Path(folders["logs"])), indent=1))
     return 0 if ok else 1

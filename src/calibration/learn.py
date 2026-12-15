@@ -38,6 +38,7 @@ import cv2
 import numpy as np
 
 from image_engine import align, naming
+from . import reflection_model
 from pipeline.queue import read_image
 
 TAGS = {  # id: the words on the button
@@ -238,8 +239,8 @@ def finder_counts(touchups: list[dict], cfg: dict) -> dict:
     rows = [t for t in touchups if t.get("type") == "touchup"
             and (t.get("marks") or any(c.get("result") == "fixed" for c in t.get("clicks", [])))]
     rows = rows[-cfg["learning"]["recent"]:]
-    shown = sum(len(t.get("marks", [])) for t in rows)
-    fixed = sum(m.get("fixed", False) for t in rows for m in t.get("marks", []))
+    shown = sum(not m.get("manual") for t in rows for m in t.get("marks", []))  # the tool's own, not blacks he pointed at
+    fixed = sum(m.get("fixed", False) for t in rows for m in t.get("marks", []) if not m.get("manual"))
     missed = 0
     for t in rows:
         kept = []  # fixes still in place after any Undo: was each on an outline?
@@ -277,6 +278,22 @@ def propose_finder(touchups: list[dict], cfg: dict) -> list[dict]:
                          f"{c['missed']} reflections you found yourself."}]
 
 
+def propose_reflections(ev: dict, cfg: dict) -> list[dict]:
+    """Offer to pick (then to finish without a check) the reflections the tool has shown it is sure of,
+    once replaying Sanal's own decisions says it would have been right often enough."""
+    mode = cfg["learning"]["reflections"]["mode"]
+    out = []
+    for want, key, what in (("pick", "pick", "Reflections: pick the ones the tool is sure of for you (you can untick)"),
+                            ("auto", "auto", "Reflections: finish photos without waiting for your check when every outline is one it is sure of")):
+        g = ev[key]
+        if g["ready"] and (mode, want) in (("suggest", "pick"), ("suggest", "auto"), ("pick", "auto")):
+            out.append({"id": f"reflections:{want}", "knob": "reflections", "kind": None,
+                        "path": ["learning", "reflections", "mode"], "current": mode, "value": want, "what": what,
+                        "evidence": f"Replaying your {ev['outlines']} decisions in order, the outlines it rated {g['p']:.0%} or more "
+                                    f"were ones you removed in {g['right']} of {g['n']} cases ({g['precision']:.0%})."})
+    return out
+
+
 def summary(reviews: list[dict], cfg: dict, touchups: list[dict] = ()) -> dict:
     done = [r for r in reviews if r.get("verdict")]
     by_version: dict = {}
@@ -289,6 +306,7 @@ def summary(reviews: list[dict], cfg: dict, touchups: list[dict] = ()) -> dict:
         for t in r.get("tags", []):
             tags[t] = tags.get(t, 0) + 1
     need = cfg["learning"]["min_reviews"]
+    ev = reflection_model.evidence(list(touchups), cfg)
     progress = sorted({KIND_NAMES.get(kind, kind): len(items) for (knob, kind), items in _groups(done, cfg).items()
                        if knob == "fill" and len(items) < need}.items())
     return {
@@ -297,8 +315,9 @@ def summary(reviews: list[dict], cfg: dict, touchups: list[dict] = ()) -> dict:
         "by_version": [{"version": k, **v} for k, v in sorted(by_version.items(), key=lambda kv: _vkey(kv[0]))],
         "tags": [{"tag": TAGS[t], "count": n} for t, n in sorted(tags.items(), key=lambda kv: -kv[1])],
         "progress": [{"kind": k, "reviews": n, "needed": need} for k, n in progress],
-        "proposals": propose(done, cfg) + propose_finder(list(touchups), cfg),
+        "proposals": propose(done, cfg) + propose_finder(list(touchups), cfg) + propose_reflections(ev, cfg),
         "finder": finder_counts(list(touchups), cfg),
+        "reflections": ev,
     }
 
 

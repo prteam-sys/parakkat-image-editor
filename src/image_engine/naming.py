@@ -189,13 +189,13 @@ the photo and the black patches it thinks are reflections outlined in
 in the piece's own gold, keeping a soft shadow so it still looks polished. If you see
 a black patch it didn't outline, tap it and it is outlined for you; if a tap can't
 get it, <b>hold and drag a loop all the way round it</b> and let go: the black inside
-the loop is outlined for you. Then press the
+the loop is outlined for you. To choose the exact area yourself, <b>zoom in</b> (mouse wheel, or pinch on the trackpad), press <b>Paint</b> and paint over the black; painting again adds to it. <b>Move</b> (or hold the space bar) drags the photo; <b>Fit</b> shows all of it again. Then press the
 big button: the photo is finished and every size is saved. <i>Show without them</i>
 previews the removal first and <i>Undo</i> takes it back. <i>Later</i> closes the
 window and the photos wait for you on the Home page (<i>Check them now</i>, or
 <i>Finish them as they are</i> to save them untouched). An outline can be wrong (an
-opening, a crease, an eye): pick only real reflections. The tool learns from what
-you pick and what you leave. Openings, the outline and shading are left alone even
+opening, a crease, an eye): pick only real reflections. <b>The tool learns from what
+you pick, what you leave and what you paint</b>: outlines that look like ones you removed before are <b>amber</b>. When it has proved itself on your own choices, <i>Reviews &amp; learning</i> offers to pick them for you (you can still untick), and later to finish photos without waiting for you. Openings, the outline and shading are left alone even
 if tapped. To skip the window, switch off <i>Show me the black reflections</i> in
 Settings; you can still fix a finished photo with <i>Fix reflections</i>.</p>
 <p><b>SKU under the product (when you need it).</b> The finished photos never have
