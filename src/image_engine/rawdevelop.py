@@ -4,7 +4,8 @@ normal pipeline, unchanged: align, retouch, reflection check, exports. Nothing i
 
 Why so little: the engine was calibrated on already-developed photos (colour is kept exactly as it comes), so this
 step only has to give a faithful, un-stylised picture: the camera's own white balance, no automatic brightening
-(the black backdrop would fool it), the standard sRGB output. `white_balance` ("camera" | "auto") and
+(the black backdrop would fool it), the real sRGB curve (LibRaw's default is the Rec.709 curve, which leaves
+shadows ~16 levels darker than the sRGB photos the engine was calibrated on). `white_balance` ("camera" | "auto") and
 `exposure_ev` are the two knobs, in settings (camera_raw). They have NOT been tuned on real photos from
 Sanal's camera yet; docs/camera-raw-plan.md says how to do that.
 
@@ -13,6 +14,8 @@ Nothing here raises: read_image must never raise, and a RAW that cannot be decod
 
 from __future__ import annotations
 
+import math
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -20,16 +23,32 @@ import numpy as np
 DEFAULTS = {"enabled": False, "white_balance": "camera", "exposure_ev": 0.0}
 EV_RANGE = (-2.0, 3.0)  # LibRaw's exposure shift is 0.25x to 8x
 _settings = dict(DEFAULTS)
+_gate = threading.BoundedSemaphore(2)  # a 24-100 MP decode needs 0.4 GB+: never more than two at once (thumbnails, batch)
+
+
+def _section(cfg: dict) -> dict:
+    """The camera_raw settings, whatever a hand-edited settings file made of them."""
+    sec = cfg.get("camera_raw") if isinstance(cfg, dict) else None
+    return sec if isinstance(sec, dict) else {}
+
+
+def _ev(value) -> float:
+    try:
+        v = float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.0 if math.isnan(v) else min(max(v, EV_RANGE[0]), EV_RANGE[1])
 
 
 def configure(cfg: dict) -> None:
     """Take the settings the next decodes use (called wherever a config is loaded or a photo is processed)."""
     global _settings
-    _settings = {**DEFAULTS, **(cfg.get("camera_raw") or {})}
+    _settings = {**DEFAULTS, **_section(cfg)}
 
 
 def enabled(cfg: dict) -> bool:
-    return bool((cfg.get("camera_raw") or {}).get("enabled", DEFAULTS["enabled"]))
+    """On in the settings AND this copy of the app can decode (a copied-over setting must not turn RAW files into errors)."""
+    return bool(_section(cfg).get("enabled", DEFAULTS["enabled"])) and available()
 
 
 def available() -> bool:
@@ -41,15 +60,30 @@ def available() -> bool:
     return True
 
 
+_LUT = None
+
+
+def _srgb_lut() -> np.ndarray:
+    """16-bit linear -> 8-bit sRGB (the exact IEC 61966-2-1 curve), built once."""
+    global _LUT
+    if _LUT is None:
+        x = np.arange(65536, dtype=np.float32) / 65535
+        y = np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+        _LUT = np.clip(np.rint(y * 255), 0, 255).astype(np.uint8)
+    return _LUT
+
+
 def _decode(path: Path) -> np.ndarray:
     import rawpy
     s = _settings
-    ev = min(max(float(s.get("exposure_ev") or 0.0), EV_RANGE[0]), EV_RANGE[1])
+    ev = _ev(s.get("exposure_ev"))
     auto = s.get("white_balance") == "auto"
-    with open(path, "rb") as f, rawpy.imread(f) as raw:  # a file object: unicode paths work the same on every OS
-        rgb = raw.postprocess(use_camera_wb=not auto, use_auto_wb=auto, no_auto_bright=True,
-                              exp_shift=2.0 ** ev if ev else None, output_bps=8, output_color=rawpy.ColorSpace.sRGB)
-    return np.ascontiguousarray(rgb[:, :, ::-1])  # RGB -> BGR, as OpenCV and the rest of the tool have it
+    with _gate, open(path, "rb") as f, rawpy.imread(f) as raw:  # a file object: unicode paths work the same on every OS
+        lin = raw.postprocess(use_camera_wb=not auto, use_auto_wb=auto, no_auto_bright=True,
+                              exp_shift=2.0 ** ev if ev else None, output_bps=16, output_color=rawpy.ColorSpace.sRGB,
+                              adjust_maximum_thr=0.0,  # LibRaw's default 0.75 silently re-stretches the white point to the brightest pixel (about +30% on a photo whose brightest pixel is 75-100% of the sensor's white level): a second auto-brightness that no_auto_bright does not stop
+                              gamma=(1, 1))  # linear: LibRaw's own curves are Rec.709 / an sRGB approximation, so the exact sRGB curve is applied below
+    return np.ascontiguousarray(_srgb_lut()[lin][:, :, ::-1])  # sRGB 8-bit, RGB -> BGR as OpenCV and the rest of the tool have it
 
 
 def develop(path: Path | str) -> np.ndarray | None:
@@ -85,11 +119,12 @@ def write_test_dng(path: Path | str, bgr: np.ndarray, gains: tuple = (1.0, 1.0))
     balance gives the picture back."""
     import struct
     h, w = bgr.shape[0] - bgr.shape[0] % 2, bgr.shape[1] - bgr.shape[1] % 2
-    lin = (bgr[:h, :w, ::-1].astype(np.float32) / 255) ** 2.2  # RGB, linear
+    c = bgr[:h, :w, ::-1].astype(np.float32) / 255
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)  # RGB, linear (the sRGB curve undone)
     mos = np.zeros((h, w), np.float32)
     mos[0::2, 0::2], mos[0::2, 1::2] = lin[0::2, 0::2, 0] / gains[0], lin[0::2, 1::2, 1]
     mos[1::2, 0::2], mos[1::2, 1::2] = lin[1::2, 0::2, 1], lin[1::2, 1::2, 2] / gains[1]
-    pixels = np.clip(mos * 4000, 0, 4095).astype("<u2").tobytes()
+    pixels = np.clip(mos * 4095, 0, 4095).astype("<u2").tobytes()
     cm = [3.2406, -1.5372, -0.4986, -0.9689, 1.8758, 0.0415, 0.0557, -0.2040, 1.0570]  # XYZ -> linear sRGB
     cm_b = b"".join(struct.pack("<ii", round(v * 10000), 10000) for v in cm)
     neutral = [1.0 / gains[0], 1.0, 1.0 / gains[1]]

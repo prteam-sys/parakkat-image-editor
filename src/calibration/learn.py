@@ -256,8 +256,13 @@ def save_feedback(root: Path, raw: Path, finished: Path | None, cfg: dict, *, ta
     (`on` = "raw" or "finished", the picture they were painted on), what is wrong, and a note."""
     d, review = _start(root, raw, finished, cfg, app_version, source)
     regions = clean_regions(regions)
+    on = on if on in ("raw", "finished") else "raw"
+    # Marks are kept for one picture only (`regions_on`), but the piece he outlined on the raw is what frames the photo
+    # (piece_hint): marking the finished photo afterwards must not lose it, so it is kept aside in `piece_regions`.
+    was = review.get("regions") if review.get("regions_on", "raw") == "raw" else review.get("piece_regions")
+    review["piece_regions"] = [g for g in (was or []) if g.get("label") == "piece"] if on == "finished" else []
     review.update({"verdict": "needs_work", "tags": [t for t in tags if t in TAGS], "note": (note or "").strip(),
-                   "regions": regions, "regions_on": on if on in ("raw", "finished") else "raw", "stopped": reason or None})
+                   "regions": regions, "regions_on": on, "stopped": reason or None})
     held_pic = next(d.glob("tool.*" if on == "finished" else "raw.*"), None)
     base = read_image(held_pic) if held_pic is not None else None  # no picture kept (moved away): the marks are still saved
     if base is not None:
@@ -278,9 +283,9 @@ def piece_hint(root: Path, raw: Path, bgr: np.ndarray, cfg: dict) -> np.ndarray 
     """Where he said the piece is (stroked "The whole piece" on the raw): the parts of a looser find of
     the backdrop's difference that his strokes touch, plus his strokes themselves. None if he did not."""
     r = load(root, raw)
-    if not r or r.get("regions_on", "raw") != "raw":
+    if not r:
         return None
-    strokes = region_mask(r.get("regions") or [], bgr.shape[:2], "piece")
+    strokes = region_mask((r.get("regions") if r.get("regions_on", "raw") == "raw" else r.get("piece_regions")) or [], bgr.shape[:2], "piece")
     if not strokes.any():
         return None
     loose = {**cfg, "alignment": {**cfg["alignment"], "background_diff_threshold": 6}}

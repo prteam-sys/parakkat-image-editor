@@ -8,8 +8,14 @@ The owner: build the two features left over from 0.15.0, then do a full QA and Q
   DNG, RAF, ORF, RW2 and the other types in `naming.CAMERA_RAW_EXTENSIONS` are developed in
   memory by LibRaw (`rawpy`, new `image_engine/rawdevelop.py`) to an 8-bit sRGB photo (camera
   white balance, no automatic brightening, optional brightness −2…+3 stops), then go through
-  the unchanged engine. The RAW file is never modified and is kept as the vault original (large).
-  A camera JPEG with the same name beside a RAW is left alone (the RAW is the one edited).
+  the unchanged engine. Decoded linear and encoded with the exact sRGB curve, and with LibRaw's
+  hidden white-point re-stretch (`adjust_maximum_thr`, +30% on a photo whose brightest pixel is
+  75–100% of the sensor's white level) switched off, so a patch comes out the same whatever else
+  is in the photo (found by the independent review; LibRaw's own default curve was 16 levels too
+  dark in the shadows). At most two decodes at once (a 24–100 MP decode needs 0.4 GB+). The RAW file is never modified and is kept as the vault original (large).
+  Any other file with the same name beside a RAW (the camera JPEG, a converted DNG, a TIFF
+  export) is left alone: the RAW is the one edited, once. A setting copied to a copy of the app
+  that cannot decode RAW is ignored instead of turning every RAW into an error.
   A RAW that cannot be decoded is explained in plain words (unsupported camera / damaged or cut
   off / other). Settings: `camera_raw {enabled, white_balance, exposure_ev}`, default **off**
   because the develop step has not been tuned on photos from Sanal's camera (see
@@ -20,7 +26,13 @@ The owner: build the two features left over from 0.15.0, then do a full QA and Q
   reflection* is painted a button *Fix the reflections I marked* saves the marks and opens the
   Fix window with each painted spot already outlined and picked (`Api.touchup_open_marked`);
   the message says how many were found and how many had no black inside. The marks are still
-  saved as feedback, so the tool keeps learning from them.
+  saved as feedback, so the tool keeps learning from them. Up to 40 marks are acted on (each costs
+  about 0.3 s); the picks the tool had learned are kept as well. *Find the original…* can pick a
+  RAW.
+- **The piece he outlined on the original is no longer lost** when he later marks the finished
+  photo (`piece_regions` in the review; before this, marking the finished photo replaced it and a
+  redo or Fix then framed the photo differently). Also found by the independent review; it dated
+  from 0.13.0 but the new button made it easy to hit.
 - **Found by the 0.16.0 QA (page-only bug, no unit test can see it):** the new button opened
   the Fix window while the marking window's busy flag was still set, so *Remove … and save*
   stayed greyed out. Fixed in `eyesSave`. A 0.15.0 test that pinned the old "camera RAW isn't

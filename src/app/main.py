@@ -30,7 +30,7 @@ if not getattr(sys, "frozen", False):
 from app import __version__, feedback_log  # noqa: E402
 from app.update_checker import check_for_update  # noqa: E402
 from image_engine import rawdevelop  # noqa: E402
-from image_engine.naming import GUIDE_HTML  # noqa: E402
+from image_engine.naming import CAMERA_RAW_EXTENSIONS, GUIDE_HTML  # noqa: E402
 from pipeline import held, vault
 from pipeline.queue import (add_sku, destination, folder_gone, process_one, read_image, run_batch, save_finished,  # noqa: E402
                             why_unreadable)
@@ -471,7 +471,10 @@ class Api:
         """Sanal points at where this photo's original is now (it was moved, renamed or edited before copies were kept)."""
         if self.db.get(path) is None:
             return {"ok": False, "why": "That photo isn't in the list any more."}
-        picked, why = self._dialog("OPEN", file_types=("Photos (*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff)",))
+        types = "*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff"
+        if Path(path).suffix.lower() in CAMERA_RAW_EXTENSIONS or rawdevelop.enabled(self.cfg):  # a camera RAW's original is a RAW: it must be pickable
+            types += "".join(";*" + e for e in sorted(CAMERA_RAW_EXTENSIONS))
+        picked, why = self._dialog("OPEN", file_types=(f"Photos ({types})",))
         if why:
             return {"ok": False, "why": why}
         return self._relink(path, Path(picked[0])) if picked else {"ok": False, "why": None}
@@ -756,6 +759,8 @@ class Api:
         x, y = (int(v) for v in pts.mean(axis=0)) if len(pts) else (0, 0)
         return self._add_manual(mask, why, x, y, merge=True)
 
+    _MARKED_MAX = 40  # strokes acted on when a finished photo's marks are turned into outlines
+
     def touchup_open_marked(self, path: str):
         """Fix reflections, opened with the blacks Sanal painted as "A black reflection" on the finished photo (in the marking
         window) already outlined and picked, so his feedback is acted on at once: he checks them and presses Remove."""
@@ -766,6 +771,8 @@ class Api:
             return opened
         r = learn.load(Path(self.folders["reviews"]), Path(path)) or {}
         strokes = [g for g in r.get("regions", []) if g["label"] == "reflection"] if r.get("regions_on", "raw") == "finished" else []
+        skipped = max(0, len(strokes) - self._MARKED_MAX)  # each stroke costs ~0.3 s (a full-canvas distance transform): a bounded wait
+        strokes = strokes[:self._MARKED_MAX]
         t = self._touch
         canvas_h, canvas_w = t["product"].shape
         fw, fh = self.cfg["export_sizes"]["shopify"]["size"]  # the finished photo he marked is the Shopify size, fitted
@@ -782,8 +789,9 @@ class Api:
                 missed += 1
         ids = list(dict.fromkeys(ids))
         cands = self._touch_cands()
-        return {**opened, "marks": self._touch_marks(), "cands": cands, "pre": ids,
-                "from_marks": {"asked": len(strokes), "found": len(ids), "missed": missed}}
+        pre = list(dict.fromkeys([*(opened.get("pre") or []), *ids]))  # what the tool learned to pick, as well as what he marked
+        return {**opened, "marks": self._touch_marks(), "cands": cands, "pre": pre,
+                "from_marks": {"asked": len(strokes) + skipped, "found": len(ids), "missed": missed, "skipped": skipped}}
 
     def touchup_region(self, x0: float, y0: float, x1: float, y1: float, px: int = 1600):
         """A closer look: the part of the view between these shares, at full detail (the view itself is
@@ -957,7 +965,7 @@ class Api:
         r = learn.load(Path(self.folders["reviews"]), Path(path)) or {}
         k = w / side  # a mark is stored as shares of the photo; the window works in shares of the square
         strokes = [{"label": g["label"], "r": g["r"] * k, "pts": [[box[0] + x * k, box[1] + y * h / side] for x, y in g["pts"]]}
-                   for g in r.get("regions", []) if r.get("regions_on", "raw") == which]
+                   for g in (r.get("regions", []) if r.get("regions_on", "raw") == which else r.get("piece_regions", []) if which == "raw" else [])]
         return {"ok": True, "image": _jpeg_url(sq, 1000), "box": box, "which": which, "name": Path(path).name,
                 "reason": _stopped_reason(job["reason"])[0] if job["status"] != "done" else None, "switched": switched,
                 "strokes": strokes, "tags": learn.TAGS, "labels": learn.REGION_LABELS,

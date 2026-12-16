@@ -1167,7 +1167,7 @@ async function rvNext() {
   setImage(r.image); rvDraw();
   const fm = r.from_marks;
   rvState(!fm ? undefined : !fm.asked ? 'You have not marked a black reflection on this photo yet: tap one, or drag a loop round it.'
-    : `${fm.found ? `${plural(fm.found, 'black', 'blacks')} you marked ${fm.found === 1 ? 'is' : 'are'} outlined and picked: check ${fm.found === 1 ? 'it' : 'them'}, then press Remove.` : 'None of your marks had a black reflection I could outline.'}${fm.missed ? ` ${plural(fm.missed, 'mark', 'marks')} had no black inside to remove: paint closer round the black, or drag a loop.` : ''}`);
+    : `${fm.found ? `${plural(fm.found, 'black', 'blacks')} you marked ${fm.found === 1 ? 'is' : 'are'} outlined and picked: check ${fm.found === 1 ? 'it' : 'them'}, then press Remove.` : 'None of your marks had a black reflection I could outline.'}${fm.missed ? ` ${plural(fm.missed, 'mark', 'marks')} had no black inside to remove: paint closer round the black, or drag a loop.` : ''}${fm.skipped ? ` Only the first ${fm.asked - fm.skipped} marks were used; tap the rest.` : ''}`);
 }
 async function rvFind() { if (rv.failed) await findOriginal(rv.failed, () => rvNext()); }
 async function rvGiveUp() {

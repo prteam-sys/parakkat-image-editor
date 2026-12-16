@@ -265,7 +265,7 @@ Camera RAW files (CR2, NEF, ARW, DNG &hellip;) are counted and left alone until 
 (white balance as the camera set it; the RAW file itself is never changed) and edits it like any other
 photo. <b>This is new and not yet checked against photos from your camera:</b> look at the first results
 in the check pop-up and, if they come out too dark or too light, move <i>Brightness</i> in that card.
-If a camera JPEG has the same name beside a RAW, the RAW is the one edited. A RAW the tool cannot
+If another file has the same name beside a RAW (the camera's JPEG, a converted DNG, a TIFF), the RAW is the one edited, once. A RAW the tool cannot
 decode is explained in the card, and you can still export it as JPEG, PNG, TIFF or WebP.</p>
 
 <h3>To have a photo redone</h3>

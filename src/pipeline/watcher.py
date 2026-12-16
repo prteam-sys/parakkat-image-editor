@@ -34,8 +34,9 @@ def _images(source_dir: Path, cfg: dict, folders: dict, camera_raw: list | None 
     """Every image under source_dir, minus Finder/zip leftovers and the
     tool's own output folders (Meta/, Instagram/, With SKU/, or the separate folder).
     Camera RAW files are edited when camera_raw.enabled; otherwise they are collected in `camera_raw` (if given) so they can be
-    shown and left alone. With them on, a camera JPEG with the same name beside a RAW is the same shot: it is left out of
-    the list and put in `previews` (if given), so the shot is edited once, from the RAW."""
+    shown and left alone. With them on, any other file with the same name beside a RAW (the camera's JPEG, a converted DNG, a TIFF export) is
+    the same shot: it is left out of the list and put in `previews` (if given), so the shot is edited once, from the
+    RAW (the original RAW type before a DNG)."""
     ours = {s["folder"].lower() for s in cfg["export_sizes"].values() if s["folder"]} | {cfg["sku_label"]["folder"].lower()}
     out_root = Path(folders["output_root"]).expanduser() if cfg["output_location"] == "separate_folder" else None
     found = []
@@ -53,11 +54,18 @@ def _images(source_dir: Path, cfg: dict, folders: dict, camera_raw: list | None 
             elif camera_raw is not None:
                 camera_raw.append(p)
     if rawdevelop.enabled(cfg):
-        raw_stems = {(p.parent, p.stem.lower()) for p in found if p.suffix.lower() in CAMERA_RAW_EXTENSIONS}
-        twins = [p for p in found if p.suffix.lower() in (".jpg", ".jpeg") and (p.parent, p.stem.lower()) in raw_stems]
+        shots: dict = {}
+        for p in found:
+            shots.setdefault((p.parent, p.stem.lower()), []).append(p)
+        twins = []
+        for same in shots.values():
+            raws = sorted((p for p in same if p.suffix.lower() in CAMERA_RAW_EXTENSIONS), key=lambda p: (p.suffix.lower() == ".dng", p.suffix.lower()))
+            if raws:
+                twins += [p for p in same if p is not raws[0]]
         if previews is not None:
             previews.extend(twins)
-        found = [p for p in found if p not in twins]
+        skip = set(twins)
+        found = [p for p in found if p not in skip]
     return sorted(found, key=_natural)
 
 

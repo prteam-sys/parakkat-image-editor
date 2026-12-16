@@ -50,7 +50,7 @@ def test_a_camera_raw_file_is_developed_to_a_plain_picture_in_the_right_colours(
     assert out is not None and out.dtype == np.uint8 and out.shape == (1100, 1500, 3)
     b, g, r = _gold(out)
     assert r > g > b, "BGR order, gold stays gold"
-    assert np.abs(_gold(out) - _gold(src)).max() < 25, (_gold(out), _gold(src))
+    assert np.abs(_gold(out) - _gold(src)).max() < 3, (_gold(out), _gold(src))  # the real sRGB curve both ways: tight (LibRaw's own default curve is 16 levels off in the shadows)
 
 
 def test_the_cameras_own_white_balance_is_used_and_brightness_moves_in_stops(tmp_path):
@@ -66,6 +66,74 @@ def test_the_cameras_own_white_balance_is_used_and_brightness_moves_in_stops(tmp
     assert read_image(tmp_path / "wb.dng").mean() > base * 1.25
     _cfg(exposure_ev=99.0)  # out of range: held to the limit, not an error
     assert read_image(tmp_path / "wb.dng") is not None
+
+
+def test_the_develop_step_is_exact_srgb_and_does_not_re_stretch_to_the_brightest_pixel(tmp_path):
+    levels = [40, 63, 89, 118, 149, 188, 230]
+    ramp = np.zeros((200, 100 * len(levels), 3), np.uint8)
+    for i, v in enumerate(levels):
+        ramp[:, i * 100:(i + 1) * 100] = v
+    rawdevelop.write_test_dng(tmp_path / "ramp.dng", ramp)
+    out = rawdevelop.develop(tmp_path / "ramp.dng")
+    got = [int(out[100, i * 100 + 50, 1]) for i in range(len(levels))]
+    assert all(abs(g - v) <= 1 for g, v in zip(got, levels)), (got, levels)
+    # the same patches in a photo whose brightest pixel is much lower: LibRaw's default would re-stretch them (+30%)
+    rawdevelop.write_test_dng(tmp_path / "dim.dng", ramp[:, :400])
+    dim = rawdevelop.develop(tmp_path / "dim.dng")
+    assert all(abs(int(dim[100, i * 100 + 50, 1]) - levels[i]) <= 1 for i in range(4))
+
+
+def test_hand_edited_settings_cannot_break_the_develop_step(tmp_path):
+    rawdevelop.write_test_dng(tmp_path / "a.dng", _ring()[300:700, 620:880])  # the gold body, not the black backdrop
+    base = rawdevelop.develop(tmp_path / "a.dng").mean()
+    assert base > 5
+    for bad in (float("nan"), "abc", None, [1], 1e9):
+        rawdevelop.configure({"camera_raw": {"exposure_ev": bad}})
+        out = rawdevelop.develop(tmp_path / "a.dng")
+        assert out is not None and out.mean() > 0, bad
+    rawdevelop.configure({"camera_raw": {"exposure_ev": 1e9}})
+    assert rawdevelop.develop(tmp_path / "a.dng").mean() > base, "clamped to +3 stops, not ignored"
+    for odd in ("oops", ["x"], 7, None):  # a settings file where the whole section is the wrong kind of thing
+        rawdevelop.configure({"camera_raw": odd})
+        assert rawdevelop.enabled({"camera_raw": odd}) is False
+
+
+def test_a_raw_setting_copied_to_a_copy_that_cannot_decode_does_not_turn_files_into_errors(tmp_path, monkeypatch):
+    monkeypatch.setattr(rawdevelop, "available", lambda: False)
+    folders = {"incoming_raw": str(tmp_path), "output_root": str(tmp_path / "out")}
+    (tmp_path / "IMG_1.cr2").write_bytes(b"x" * 100)
+    cv2.imwrite(str(tmp_path / "IMG_1.jpg"), _ring()[:200, :200])
+    cfg = _cfg(enabled=True)
+    assert rawdevelop.enabled(cfg) is False
+    got = scan_once(tmp_path, JobStateDB(tmp_path / "n.db"), cfg, folders, settle_sec=0)
+    assert got == {"new": 1, "already_finished": 0, "ignored": 0, "camera_raw": 1}, got  # the JPEG that worked before still works
+
+
+def test_one_shot_in_several_files_is_edited_once_from_the_raw(tmp_path):
+    folders = {"incoming_raw": str(tmp_path), "output_root": str(tmp_path / "out")}
+    for name in ("IMG_1.cr2", "IMG_1.dng"):  # the original and a converted copy
+        (tmp_path / name).write_bytes(b"x" * 100)
+    cv2.imwrite(str(tmp_path / "IMG_1.tif"), _ring()[:200, :200])  # an export of it
+    cv2.imwrite(str(tmp_path / "IMG_2.jpg"), _ring()[:200, :200])
+    db = JobStateDB(tmp_path / "t.db")
+    got = scan_once(tmp_path, db, _cfg(enabled=True), folders, settle_sec=0)
+    assert got == {"new": 2, "already_finished": 0, "ignored": 2, "camera_raw": 0}, got
+    assert {Path(j["path"]).name for j in db.jobs(("pending",), 50)} == {"IMG_1.cr2", "IMG_2.jpg"}
+
+
+def test_a_raw_whose_original_moved_can_be_found_again_in_the_picker(tmp_path):
+    api, folders = _api(tmp_path)
+    api.cfg = _cfg(enabled=False)
+    seen = []
+    api._dialog = lambda kind, **kw: (seen.append(kw["file_types"][0]) or ([], None))
+    raw = tmp_path / "in" / "RAW PGB27-22-091_1.cr2"
+    api.db.enqueue_if_new(str(raw))
+    api.relink_original(str(raw))
+    plain = tmp_path / "in" / "RAW PGB27-22-091_2.webp"
+    api.db.enqueue_if_new(str(plain))
+    api.relink_original(str(plain))
+    assert "*.cr2" in seen[0] and "*.dng" in seen[0], "a RAW's original is a RAW: it must be pickable even with the switch off"
+    assert "*.cr2" not in seen[1], seen[1]
 
 
 def test_a_raw_that_cannot_be_decoded_is_explained_in_plain_words(tmp_path):
