@@ -142,6 +142,36 @@ defaults.
 
 Recalibrate periodically as the library grows (`config.calibration`).
 
+## The photo bank (0.14.0)
+
+`calibration/databank.py`, the *Learn from the photo bank* card in *Reviews & learning*.
+Sanal's RAW photos, Neuroviz output and finals live in many folders on his Mac; he adds
+folders and photos per set (`Api.bank_add`, the native picker allows several). Rules:
+
+- **Read-only.** His photos are never moved, copied or written to. The tool's edit of a
+  photo is made in memory (`queue.edit_photo`) and measured.
+- **Joined by name, not by image.** `databank.key_of` reads the SKU and shot number
+  (`RAW X_3`, `X_3`, `neuroviz-ai_X_3` are one shot). Names it cannot read are counted and
+  shown. No image matching at this scale (the ORB pairing in `matching/pair_library.py` is
+  O(n·m) and stays for the small one-time library pass).
+- **Each photo is measured alone** (`learn.framing_detail`: size, position, floor-reflection
+  brightness), so there is no registration step to fail. Rows are cached in
+  `~/ParakkatImageEditor/databank/bank.sqlite3`, per photo (size + mtime) and per settings
+  (`databank._stamp`: alignment + retouch + version), and studied a sample at a time
+  (`databank.sample_per_run`) in a fixed shuffled order.
+- **Held back.** One product in `check_every` (5), chosen by SKU hash, is never used to
+  propose. `databank.propose`: size/position per kind from his finals, offered only if the
+  held-back products come closer too (`better_by`). `databank.trial_shadow`: floor
+  reflection strength is tried on held-back photos (±`learning.step.shadow`) and changed only
+  if clearly closer. Proposals use the same *Use this* / *Undo* path as the review ones.
+- **Claude.** `make_pack` writes contact sheets, `REPORT.md`, `cases.json`, `PROMPT.md`;
+  Sanal gives them to his own Claude and pastes the answer back (`save_notes`); `zip_pack`
+  sends it all to Vivek. The app makes no Claude call, so the zero-spend and local rules
+  above hold. What Claude suggests that is not one of the three knobs above is for Vivek to
+  build and test against the held-back photos before a release.
+- **Not measured from the bank (on purpose):** colour/tone (the owner's rule: colour stays
+  as shot) and the dark-reflection lift (his tone differs more than the lift moves it).
+
 ## Reviews and learning (the everyday loop)
 
 Sanal reviews finished photos in the app (the photo view: *Good as it is*,

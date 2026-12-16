@@ -109,6 +109,21 @@ def finished_photo(raw: Path, cfg: dict, folders: dict) -> Path | None:
     return next((d / f"{stem}{ext}" for ext in naming.IMAGE_EXTENSIONS if (d / f"{stem}{ext}").exists()), None)
 
 
+def edit_photo(bgr: np.ndarray, name: str, cfg: dict, hint: np.ndarray | None = None):
+    """The tool's own edit of one photo, in memory (nothing is written): (align result, retouch result, "")
+    or (None, None, why it stopped). The photo bank studies Sanal's folders through this too."""
+    align_result = align.align_and_crop(bgr, cfg, naming.label_sku(name, cfg), hint=hint)
+    if align_result.confidence < cfg["alignment"]["min_confidence_to_auto_apply"]:
+        return None, None, (f"Unsure about the crop/alignment (confidence {align_result.confidence}"
+                            f"{', ' + align_result.notes if align_result.notes else ''})")
+    retouch_result = retouch.smooth_reflections(align_result.image, cfg, align_result.floor_y,
+                                                align_result.body_height, subject=align_result.subject)
+    if retouch_result.confidence < cfg["retouch"]["min_confidence_to_auto_apply"]:
+        return None, None, (f"Unsure about the retouch (confidence {retouch_result.confidence}"
+                            f"{', ' + retouch_result.notes if retouch_result.notes else ''})")
+    return align_result, retouch_result, ""
+
+
 def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dict:
     """Runs the full pipeline on a single file. With `hold`, it stops before the
     exports (status "review"): the photo waits for Sanal to check its black
@@ -125,22 +140,9 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
         return {"status": "exception", "sku": sku, "reason": "Couldn't open the image file"}
 
     hint = outline_of(path, bgr, cfg, folders)
-    align_result = align.align_and_crop(bgr, cfg, naming.label_sku(path.name, cfg), hint=hint)
-    if align_result.confidence < cfg["alignment"]["min_confidence_to_auto_apply"]:
-        return {
-            "status": "exception", "sku": sku,
-            "reason": f"Unsure about the crop/alignment (confidence {align_result.confidence}"
-                      f"{', ' + align_result.notes if align_result.notes else ''})",
-        }
-
-    retouch_result = retouch.smooth_reflections(align_result.image, cfg, align_result.floor_y,
-                                                align_result.body_height, subject=align_result.subject)
-    if retouch_result.confidence < cfg["retouch"]["min_confidence_to_auto_apply"]:
-        return {
-            "status": "exception", "sku": sku,
-            "reason": f"Unsure about the retouch (confidence {retouch_result.confidence}"
-                      f"{', ' + retouch_result.notes if retouch_result.notes else ''})",
-        }
+    align_result, retouch_result, why = edit_photo(bgr, path.name, cfg, hint)
+    if why:
+        return {"status": "exception", "sku": sku, "reason": why}
 
     master_path = parsed and find_master(Path(folders["catalogue_masters"]).expanduser(), parsed.sku, parsed.seq)
     fid = None  # no SKU or no master on file -- not a failure, just unverifiable; recorded in the result

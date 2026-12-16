@@ -22,7 +22,8 @@
     "logs": "~/ParakkatImageEditor/logs",
     "reviews": "~/ParakkatImageEditor/reviews",
     "held": "~/ParakkatImageEditor/.held",
-    "job_state_db": "~/ParakkatImageEditor/.state/jobs.sqlite3"
+    "job_state_db": "~/ParakkatImageEditor/.state/jobs.sqlite3",
+    "databank": "~/ParakkatImageEditor/databank"
   },
   "alignment": {
     "method": "contour_bbox",
@@ -140,6 +141,23 @@
     "min_pairs_recommended": 40,
     "last_calibrated": "2026-12-07",
     "calibrated_against_library_count": 13
+  },
+  "_comment_databank": "The photo bank (Sanal's RAW, Neuroviz and final photos, read in place). sample_per_run: photos studied each time he presses Study. check_every: one product in this many is held back and never used to propose a change. min_finals_per_kind / min_check: finals needed per kind of piece (and held back) before size/position is proposed. better_by: how much closer to his finals a change must bring the held-back photos. input_set: which set the tool edits to be compared with his finals (raw or neuroviz). fill_ok / centre_ok / floor_ok: what counts as the same as his final (share of photo, share of photo, brightness steps; floor_ok is about 1.6 times the typical gap measured on the first 14 real pairs, 5.0). trial_photos / min_trial: held-back photos re-edited to try a floor-reflection value. pack_cases / pack_sheet_cases: cases in the pack for Claude, and per contact sheet.",
+  "databank": {
+    "input_set": "raw",
+    "sample_per_run": 150,
+    "workers": 2,
+    "check_every": 5,
+    "min_finals_per_kind": 30,
+    "min_check": 5,
+    "better_by": 0.1,
+    "fill_ok": 0.03,
+    "centre_ok": 0.02,
+    "floor_ok": 8.0,
+    "trial_photos": 30,
+    "min_trial": 10,
+    "pack_cases": 24,
+    "pack_sheet_cases": 6
   },
   "update_feed": {
     "github_repo": "prteam-sys/parakkat-image-editor",

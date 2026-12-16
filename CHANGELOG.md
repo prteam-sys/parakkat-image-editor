@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.14.0 — the photo bank: learn from Sanal's own RAW, Neuroviz and final photos (2026-12-16)
+
+The owner: Sanal has a lot of RAW photos, Neuroviz output and final retouched photos;
+use that data bank for learning, with Claude (Sanal's own login) in the loop, and a
+proper structure for the learning and improvement.
+
+- **New card in *Reviews & learning*: Learn from the photo bank.** Three sets (RAW photos,
+  Neuroviz output, Final retouched); for each, *Add folders…* (several at once) and *Add
+  photos…* (several at once), from anywhere on the Mac or a drive. The photos are only
+  read: nothing is moved, copied, renamed or written beside them. The three sets are
+  joined by the SKU and shot number in the file name (`RAW PGB21-26-091_3`,
+  `PGB21-26-091_3` and `neuroviz-ai_PGB21-26-091_3` are one shot). A name that gives no SKU
+  and shot is counted and shown (with examples), never guessed. A Neuroviz-named file in
+  the finals folders is left out (not his edit). Tested on 87,000 files: counted in 6 s.
+- **Study.** Measures each of his finals on its own (size, position, floor-reflection
+  brightness: `learn.framing_detail`) and the tool's own edit of the RAW (or Neuroviz) photo
+  of the same shot, made in memory (`queue.edit_photo`, shared with the batch), then reports
+  the gap per kind of piece and overall. Sampled and resumable: about 150 photos per press
+  (`databank.sample_per_run`), in a fixed shuffled order so any first N is a fair sample;
+  remembered per photo and redone only when the photo or the tool's settings change. Stop
+  button; runs in the background.
+- **The improvement engine.** One product in five (by SKU, so all shots of a product stay
+  together) is held back and never used to propose anything. *Size and position per kind of
+  piece* are proposed from his finals (30 or more per kind) only if the held-back products
+  also come closer. *Floor reflection strength* is tried: the tool re-edits held-back photos
+  with a little more and a little less and keeps the value that lands closest to his floors;
+  today's value stays unless another is clearly better (on the 14 real pairs it keeps 1.0).
+  Proposals appear in the existing *What the tool can change now* list with *Use this* and
+  *Undo*; nothing changes by itself.
+- **Claude (Sanal's own login), route B.** *Make the pack*: contact sheets (RAW | Neuroviz |
+  Tool | Final retouched, the cases furthest from his final first, then a fair sample),
+  `REPORT.md`, `cases.json` and `PROMPT.md` (an instruction that only allows what can be seen
+  or read, marks guesses *unverified* and bugs *needs Vivek*). *Copy the instruction* puts it on
+  the clipboard; he attaches the sheets in Claude and pastes the reply back (*Save Claude's
+  answer*); *Send to Vivek…* zips the pack with the answer. The app never calls Claude by itself.
+- Internals: `calibration/databank.py` (new), `learn.framing_detail` (framing_of unchanged),
+  `queue.edit_photo`, `Api.bank_*`, config `databank` block and `folders.databank`. Selftest
+  checks the bank. 10 new tests (75 in all).
+
 ## 0.13.0 — mark areas and give feedback, add your own version, and a sturdier Fix reflections (2026-12-15)
 
 Feedback from Sanal (relayed): *Fix reflections* sometimes showed no product, and

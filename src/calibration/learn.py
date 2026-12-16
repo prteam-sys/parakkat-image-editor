@@ -61,10 +61,11 @@ LABEL_BAND = 0.86  # the SKU label sits below this share of the height
 
 
 # ---------------- measuring ----------------
-def framing_of(bgr: np.ndarray, cfg: dict) -> tuple[float, float] | None:
-    """(fill, centre) of a finished photo, measured the way the tool frames:
-    the longer of the body's width and height (top to the floor line) over
-    the photo's side, and the body's middle as a share of the height."""
+def framing_detail(bgr: np.ndarray, cfg: dict) -> dict | None:
+    """How a finished photo is framed, measured the way the tool frames: `fill` is the longer of the body's
+    width and height (top to the floor line) over the photo's side, `centre` the body's middle as a share of
+    the height; `floor` is how bright the floor reflection under the piece is (L* above the backdrop, 0 when
+    there is none)."""
     h_img, w_img = bgr.shape[:2]
     work = bgr.copy()
     work[int(h_img * LABEL_BAND):] = 0  # ponytail: no piece reaches the label band (necklaces end ~0.82)
@@ -74,7 +75,20 @@ def framing_of(bgr: np.ndarray, cfg: dict) -> tuple[float, float] | None:
     x, y, w, h = cv2.boundingRect(np.vstack(pieces))
     floor = align.floor_below_all_pieces(work, pieces)
     body = (floor - y) if floor is not None else h
-    return round(max(w, body) / min(h_img, w_img), 4), round((y + body / 2) / h_img, 4)
+    level = 0.0
+    if floor is not None and body > 0:
+        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)[..., 0].astype(np.float32)
+        r1 = min(floor + int(0.4 * body), int(h_img * LABEL_BAND))
+        if r1 > floor:
+            level = float(np.maximum(lab[floor:r1, x:x + w] - np.median(lab[:12]), 0).mean())
+    return {"fill": round(max(w, body) / min(h_img, w_img), 4), "centre": round((y + body / 2) / h_img, 4),
+            "floor": round(level, 2)}
+
+
+def framing_of(bgr: np.ndarray, cfg: dict) -> tuple[float, float] | None:
+    """(fill, centre) of a finished photo (see framing_detail)."""
+    d = framing_detail(bgr, cfg)
+    return None if d is None else (d["fill"], d["centre"])
 
 
 def same_photo(a: np.ndarray, b: np.ndarray) -> bool:

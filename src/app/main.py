@@ -202,6 +202,8 @@ class Api:
     back from the page are only ever looked up in the job database, never
     opened as given."""
 
+    _bank_view_cache: tuple | None = None  # (key, report, proposals) of the photo bank, until something changes
+
     def __init__(self):
         self.window = None  # set by main() once the window exists
         self._lock = threading.Lock()
@@ -215,6 +217,9 @@ class Api:
         self._touch: dict | None = None  # the photo open in Fix reflections
         self._eyes: dict | None = None  # the photo open for marking (Needs your eyes)
         self._finish_now = False  # "Finish them as they are": the batch holds no photo for a check
+        self._bank_thread: threading.Thread | None = None  # the photo bank's scan / study / pack, one at a time
+        self._bank_stop = threading.Event()
+        self._bank_state = {"running": False, "phase": "", "done": 0, "total": 0, "error": ""}
         self._sku = {"running": False, "done": 0, "total": 0, "made": 0, "left_out": 0}  # Add SKU for all finished photos
         self._reload()
         threading.Thread(target=self._watch_loop, daemon=True).start()
@@ -860,12 +865,13 @@ class Api:
         s["changes"] = [{"what": r["what"], "ts": r["ts"], "undone": r["ts"] in undone}
                         for r in reversed(rows) if r["type"] == "apply"][:10]
         s["can_undo"] = self._last_applied(rows) is not None
+        s["proposals"] = s["proposals"] + self._bank_view()[1]
         return s
 
     def learning_apply(self, proposal_id: str):
         """Uses one proposed change (settings.local.json, on this Mac)."""
         from calibration import learn
-        props = learn.summary(learn.all_reviews(Path(self.folders["reviews"])), self.cfg, self._touchups())["proposals"]
+        props = self.learning_summary()["proposals"]
         p = next((p for p in props if p["id"] == proposal_id), None)
         if p is None:
             return {"ok": False, "why": "That change isn't suggested any more."}
@@ -876,6 +882,7 @@ class Api:
             fh.write(json.dumps({"type": "apply", "ts": time.time(), "id": p["id"], "what": p["what"], "path": p["path"],
                                  "value": p["value"], "had": had, "before": old}) + "\n")
         self.cfg = load_config()
+        self._bank_view_cache = None
         return {"ok": True, "summary": self.learning_summary()}
 
     def learning_undo(self):
@@ -887,6 +894,7 @@ class Api:
         with f.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps({"type": "undo", "ts": time.time(), "of": last["ts"]}) + "\n")
         self.cfg = load_config()
+        self._bank_view_cache = None
         return {"ok": True, "undone": last["what"], "summary": self.learning_summary()}
 
     def share_reviews(self):
@@ -899,6 +907,174 @@ class Api:
                            [CONFIG_LOCAL, logs / "learning_history.jsonl", logs / "feedback_log.jsonl"], dest)
         _select_in_finder(str(dest))
         return {"path": str(dest), "mb": round(dest.stat().st_size / 1e6, 1)}
+
+    # --- the photo bank: Sanal's RAW, Neuroviz and final photos, read where they are, studied to teach the tool ---
+    def _bank(self) -> Path:
+        return Path(self.folders["databank"])
+
+    def _bank_db(self) -> Path:
+        return self._bank() / "bank.sqlite3"
+
+    def _input_set(self) -> str:
+        from calibration import databank
+        got = self.cfg["databank"].get("input_set", "raw")
+        return got if got in databank.SETS and got != "final" else "raw"
+
+    def _bank_view(self) -> tuple:
+        """(report, proposals) from what is studied, remembered until a scan, a study, a trial or a change of settings."""
+        from calibration import databank
+        if not self.folders.get("databank") or not self._bank_db().exists():
+            return None, []
+        key = (self._input_set(), databank._stamp(self.cfg))
+        if self._bank_view_cache is None or self._bank_view_cache[0] != key:
+            self._bank_view_cache = (key, databank.report(self._bank_db(), self.cfg, key[0]),
+                                     databank.propose(self._bank_db(), self.cfg, key[0]))
+        return self._bank_view_cache[1], self._bank_view_cache[2]
+
+    def _bank_run(self, phase: str, work) -> bool:
+        """One background job at a time; `work(progress)` reports (done, total); a failure is shown, logged, never lost."""
+        import traceback
+        with self._lock:
+            if self._bank_thread is not None and self._bank_thread.is_alive():
+                return False
+            self._bank_stop = threading.Event()
+            self._bank_state = {"running": True, "phase": phase, "done": 0, "total": 0, "error": ""}
+
+        def progress(done, total):
+            self._bank_state.update(done=done, total=total)
+
+        def run():
+            try:
+                work(progress)
+            except Exception as e:  # noqa: BLE001 -- shown on the page and logged
+                self._bank_state["error"] = f"{type(e).__name__}: {e}"
+                feedback_log.log_error(Path(self.folders["logs"]), where="photo bank: " + phase, error=repr(e),
+                                       trace="".join(traceback.format_exc().splitlines(True)[-6:]))
+            finally:
+                self._bank_view_cache = None
+                self._bank_state["running"] = False
+        self._bank_thread = threading.Thread(target=run, daemon=True)
+        self._bank_thread.start()
+        return True
+
+    def bank_state(self):
+        """Light: for the page to poll while a job runs."""
+        return dict(self._bank_state)
+
+    def bank_get(self):
+        from calibration import databank
+        src = databank.load_sources(self._bank())
+        rep, _ = self._bank_view()
+        scanned = (rep or {}).get("scan") or {}
+        if rep is None and self._bank_db().exists():
+            from calibration.databank import _connect, _meta
+            con = _connect(self._bank_db())
+            scanned = _meta(con, "scan") or {}
+            con.close()
+        pack = self._bank() / "pack"
+        return {"sets": [{"id": k, "label": v, "files": (scanned.get("files") or {}).get(k, 0),
+                          "sources": [{"path": p, "exists": Path(p).exists(), "folder": Path(p).is_dir()} for p in src[k]]}
+                         for k, v in databank.SETS.items()],
+                "input_set": self._input_set(), "scan": scanned, "report": rep, "state": dict(self._bank_state),
+                "pack": {"dir": str(pack), "sheets": len(list(pack.glob("cases_*.jpg"))) if pack.is_dir() else 0,
+                         "notes": databank.load_notes(self._bank())},
+                "sample": self.cfg["databank"]["sample_per_run"]}
+
+    def bank_add(self, which: str, kind: str):
+        """Pick folders (several at once) or photos (several at once) for one set; the files are only read."""
+        from calibration import databank
+        from image_engine.naming import IMAGE_EXTENSIONS
+        if which not in databank.SETS:
+            return self.bank_get()
+        if kind == "folder":
+            picked, why = self._dialog("FOLDER", allow_multiple=True)
+        else:
+            picked, why = self._dialog("OPEN", allow_multiple=True, file_types=("Photos (*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff)",))
+        if why:
+            return {**self.bank_get(), "error": why}
+        picked = [p for p in picked if Path(p).is_dir() or Path(p).suffix.lower() in IMAGE_EXTENSIONS]
+        if picked:
+            databank.add_sources(self._bank(), which, picked)
+            self._bank_run("Counting photos", lambda progress: databank.scan(self._bank_db(), databank.load_sources(self._bank()), self.cfg))
+        return self.bank_get()
+
+    def bank_remove(self, which: str, path: str):
+        from calibration import databank
+        databank.remove_source(self._bank(), which, path)
+        self._bank_run("Counting photos", lambda progress: databank.scan(self._bank_db(), databank.load_sources(self._bank()), self.cfg))
+        return self.bank_get()
+
+    def bank_input(self, which: str):
+        """Which set the tool edits when it is compared with his finals."""
+        if which in ("raw", "neuroviz"):
+            save_local({"databank": {"input_set": which}})
+            self._reload()
+            self._bank_view_cache = None
+        return self.bank_get()
+
+    def bank_study(self):
+        """Count the photos, measure the next sample (about `sample_per_run`) against his finals, then try the floor
+        reflection on the held-back ones. Press again for the next sample: what is measured is remembered."""
+        from calibration import databank
+
+        def work(progress):
+            db, which = self._bank_db(), self._input_set()
+            self._bank_state["phase"] = "Counting photos"
+            databank.scan(db, databank.load_sources(self._bank()), self.cfg)
+            self._bank_state["phase"] = "Studying photos"
+            databank.study(db, self.cfg, which, stop=self._bank_stop, progress=progress)
+            if not self._bank_stop.is_set():
+                self._bank_state.update(phase="Trying the floor reflection on held-back photos", done=0, total=0)
+                databank.trial_shadow(db, self.cfg, which, stop=self._bank_stop, progress=progress)
+        self._bank_run("Counting photos", work)
+        return self.bank_get()
+
+    def bank_stop(self):
+        self._bank_stop.set()
+        return {"ok": True}
+
+    def bank_pack(self):
+        """The pack for Sanal's Claude: contact sheets of cases, the numbers, and the prompt."""
+        from calibration import databank
+
+        def work(progress):
+            databank.make_pack(self._bank_db(), self.cfg, self._bank() / "pack", self._input_set(), progress=progress)
+            _reveal(str(self._bank() / "pack"))
+        self._bank_run("Making the pack for Claude", work)
+        return self.bank_get()
+
+    def bank_open(self):
+        d = self._bank() / "pack"
+        if d.is_dir():
+            _reveal(str(d))
+        return {"ok": d.is_dir()}
+
+    def bank_copy_prompt(self):
+        """The instruction for Claude onto the clipboard (so he can paste it into his Claude)."""
+        f = self._bank() / "pack" / "PROMPT.md"
+        if not f.exists():
+            return {"ok": False, "why": "Make the pack first."}
+        text = f.read_text(encoding="utf-8")
+        cmd = ["pbcopy"] if sys.platform == "darwin" else ["clip"] if os.name == "nt" else ["xclip", "-selection", "clipboard"]
+        subprocess.run(cmd, input=text.encode("utf-16" if os.name == "nt" else "utf-8"), check=False)
+        return {"ok": True}
+
+    def bank_notes(self, text: str):
+        """Claude's answer, pasted by Sanal: saved with the pack."""
+        from calibration import databank
+        if not text.strip():
+            return {"ok": False, "why": "Paste Claude's answer first."}
+        databank.save_notes(self._bank(), text)
+        return {"ok": True}
+
+    def bank_send(self):
+        """The pack (sheets, numbers, prompt, Claude's notes) in one zip to send to Vivek."""
+        from calibration import databank
+        z = databank.zip_pack(self._bank())
+        if z is None:
+            return {"ok": False, "why": "Make the pack first."}
+        _select_in_finder(str(z))
+        return {"ok": True, "path": str(z), "mb": round(z.stat().st_size / 1e6, 1)}
 
     # --- folders and options ---
     def _dialog(self, kind, **kw):
@@ -1129,11 +1305,19 @@ def selftest() -> int:
     marked = (hint is not None and bool(hint.any()) and align.align_and_crop(img, cfg, hint=hint).subject is not None
               and bool(json.dumps(_plain({"a": np.float32(1), "b": float("nan"), "c": {1}}), allow_nan=False)))
     held = process_one(raws[0], cfg, folders, hold=True)["status"] == "review"  # waits for the reflection check
-    ok = (fixed and learned and reviewed and marked and held and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
+    # 0.14.0: the photo bank counts his photos in place, links them by name, and measures one against its final.
+    from calibration import databank
+    bank = Path(folders["databank"])
+    databank.add_sources(bank, "raw", [str(shoot)])
+    databank.add_sources(bank, "final", [str(Path(folders["catalogue_masters"]))])
+    cov = databank.scan(bank / "bank.sqlite3", databank.load_sources(bank), cfg)
+    banked = (cov["all_three"] == 0 and cov["with_final"] == 1 and databank.study(bank / "bank.sqlite3", cfg, "raw", 1)["measured"] == 1
+              and databank.report(bank / "bank.sqlite3", cfg, "raw")["tool"]["n"] == 1)
+    ok = (fixed and learned and reviewed and marked and held and banked and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
           and "IMG_0001 edited.webp" in exports and "SELF-1.5_1.webp" in exports
           and again == {"new": 0, "already_finished": 2, "ignored": 2} and UI_INDEX.exists())
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
-          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} learned={bool(learned)} reviews={reviewed} marks={marked} held={held} sku={labelled} config={CONFIG_DEFAULT}")
+          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} learned={bool(learned)} reviews={reviewed} marks={marked} held={held} bank={banked} sku={labelled} config={CONFIG_DEFAULT}")
     if not ok:
         print(json.dumps(feedback_log.read_recent(Path(folders["logs"])), indent=1))
     return 0 if ok else 1

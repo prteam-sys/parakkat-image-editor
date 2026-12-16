@@ -1,5 +1,10 @@
 # Calibration review prompt — for Sanal's Claude session
 
+> Since 0.14.0 the app makes the pack and the instruction itself: *Reviews & learning* →
+> *Learn from the photo bank* → *Make the pack* (contact sheets of his RAW, Neuroviz, the
+> tool's edit and his final, plus numbers). This older prompt is for reading a library
+> folder directly.
+
 Run this whenever the library (library/raw + library/final) grows meaningfully,
 or when feedback_log.jsonl shows a recurring complaint. Paste this prompt into
 your own Claude session (same org, no extra cost) with the repo connected.
