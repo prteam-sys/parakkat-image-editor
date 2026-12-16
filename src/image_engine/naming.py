@@ -32,7 +32,7 @@ from typing import Optional
 # Neuroviz delivers .webp; a list without it silently skipped every raw.
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
 
-# Camera RAW files: found and counted, never edited yet (editing straight from camera RAW is a later update).
+# Camera RAW files: counted and left alone unless Settings -> Camera RAW is switched on (then developed in memory, see image_engine/rawdevelop.py).
 CAMERA_RAW_EXTENSIONS = {".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".dng", ".orf", ".rw2",
                          ".raf", ".pef", ".srw", ".3fr", ".erf", ".kdc", ".mrw", ".x3f", ".iiq", ".rwl"}
 
@@ -164,7 +164,10 @@ GUIDE_HTML = """
   reason. Nothing is saved for those. Fix it by hand and press <i>Done, I fixed
   it</i>, or press <i>Try again</i>. To help the tool learn, press <i>Give feedback
   &amp; mark areas</i> (paint where the piece is or what is wrong, and say why) or
-  <i>Add my version&hellip;</i> (your own retouched photo of the same shot).</li>
+  <i>Add my version&hellip;</i> (your own retouched photo of the same shot). On a
+  finished photo, paint <i>A black reflection</i> over a reflection you see and press
+  <i>Fix the reflections I marked</i>: the Fix window opens with that black already
+  outlined and picked, ready for <i>Remove</i>.</li>
 </ol>
 
 <h3>What the tool changes</h3>
@@ -257,8 +260,13 @@ otherwise it only checks that the file name doesn't name another product, and te
 could not compare.</p>
 <p>A photo the tool says it <b>couldn't open</b> is usually empty (still copying, or an
 iCloud / OneDrive file not downloaded yet), damaged, or not a photo; the message says which.
-Camera RAW files (CR2, NEF, ARW, DNG &hellip;) are counted and left alone: editing straight
-from camera RAW comes in a later update, so for now export them as JPEG, PNG, TIFF or WebP.</p>
+Camera RAW files (CR2, NEF, ARW, DNG &hellip;) are counted and left alone until you switch on
+<i>Settings &rarr; Camera RAW &rarr; Edit camera RAW files</i>. Then the tool develops each one in memory
+(white balance as the camera set it; the RAW file itself is never changed) and edits it like any other
+photo. <b>This is new and not yet checked against photos from your camera:</b> look at the first results
+in the check pop-up and, if they come out too dark or too light, move <i>Brightness</i> in that card.
+If a camera JPEG has the same name beside a RAW, the RAW is the one edited. A RAW the tool cannot
+decode is explained in the card, and you can still export it as JPEG, PNG, TIFF or WebP.</p>
 
 <h3>To have a photo redone</h3>
 <p>Delete its finished photo (e.g. <code>PGB21-26-091_1.webp</code>). The tool

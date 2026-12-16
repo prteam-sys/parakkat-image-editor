@@ -28,7 +28,7 @@ DATA_FILES = [
 ]
 OPTIONS = {
     "argv_emulation": False,
-    "packages": ["cv2", "numpy", "skimage", "webview", "app", "pipeline", "image_engine", "matching", "calibration"],
+    "packages": ["cv2", "numpy", "skimage", "rawpy", "webview", "app", "pipeline", "image_engine", "matching", "calibration"],
     "iconfile": None,  # add an .icns here once Kiran/Karthik produce one
     "plist": {
         "CFBundleName": "Parakkat Image Editor",

@@ -114,7 +114,7 @@ def test_empty_damaged_and_camera_raw_files_are_explained_not_crashed_on(tmp_pat
         assert read_image(tmp_path / n) is None, n  # never an OpenCV exception
     assert "0 KB" in why_unreadable(tmp_path / "e.webp") and "iCloud" in why_unreadable(tmp_path / "e.webp")
     assert "damaged" in why_unreadable(tmp_path / "g.webp")
-    assert "camera RAW" in why_unreadable(tmp_path / "x.CR2")
+    assert "RAW file is damaged" in why_unreadable(tmp_path / "x.CR2")  # 0.16: camera RAW is decoded now, so a bad one is explained as damaged
     assert "isn't there" in why_unreadable(tmp_path / "missing.webp")
     cut = tmp_path / "cut.png"
     cv2.imwrite(str(cut), _ring())

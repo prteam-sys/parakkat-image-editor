@@ -20,6 +20,7 @@ import re
 import time
 from pathlib import Path
 
+from image_engine import rawdevelop
 from image_engine.naming import CAMERA_RAW_EXTENSIONS, EDITED_SUFFIX, IMAGE_EXTENSIONS, output_stem
 from pipeline.queue import finished_photo
 from pipeline.state import JobStateDB
@@ -29,10 +30,12 @@ def _natural(p: Path):
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(p).lower())]
 
 
-def _images(source_dir: Path, cfg: dict, folders: dict, camera_raw: list | None = None) -> list[Path]:
+def _images(source_dir: Path, cfg: dict, folders: dict, camera_raw: list | None = None, previews: list | None = None) -> list[Path]:
     """Every image under source_dir, minus Finder/zip leftovers and the
     tool's own output folders (Meta/, Instagram/, With SKU/, or the separate folder).
-    Camera RAW files are not images the tool edits yet: they are collected in `camera_raw` (if given) so they can be shown."""
+    Camera RAW files are edited when camera_raw.enabled; otherwise they are collected in `camera_raw` (if given) so they can be
+    shown and left alone. With them on, a camera JPEG with the same name beside a RAW is the same shot: it is left out of
+    the list and put in `previews` (if given), so the shot is edited once, from the RAW."""
     ours = {s["folder"].lower() for s in cfg["export_sizes"].values() if s["folder"]} | {cfg["sku_label"]["folder"].lower()}
     out_root = Path(folders["output_root"]).expanduser() if cfg["output_location"] == "separate_folder" else None
     found = []
@@ -44,8 +47,17 @@ def _images(source_dir: Path, cfg: dict, folders: dict, camera_raw: list | None 
             continue
         if p.suffix.lower() in IMAGE_EXTENSIONS and p.is_file():
             found.append(p)
-        elif camera_raw is not None and p.suffix.lower() in CAMERA_RAW_EXTENSIONS and p.is_file():
-            camera_raw.append(p)
+        elif p.suffix.lower() in CAMERA_RAW_EXTENSIONS and p.is_file():
+            if rawdevelop.enabled(cfg):
+                found.append(p)
+            elif camera_raw is not None:
+                camera_raw.append(p)
+    if rawdevelop.enabled(cfg):
+        raw_stems = {(p.parent, p.stem.lower()) for p in found if p.suffix.lower() in CAMERA_RAW_EXTENSIONS}
+        twins = [p for p in found if p.suffix.lower() in (".jpg", ".jpeg") and (p.parent, p.stem.lower()) in raw_stems]
+        if previews is not None:
+            previews.extend(twins)
+        found = [p for p in found if p not in twins]
     return sorted(found, key=_natural)
 
 
@@ -58,9 +70,12 @@ def scan_once(source_dir: Path, db: JobStateDB, cfg: dict, folders: dict, settle
     out = {"new": 0, "already_finished": 0, "ignored": 0, "camera_raw": 0}
     if not source_dir.is_dir():
         return out
+    rawdevelop.configure(cfg)
     cam: list[Path] = []
-    images = _images(source_dir, cfg, folders, cam)
+    twins: list[Path] = []
+    images = _images(source_dir, cfg, folders, cam, twins)
     out["camera_raw"] = len(cam)
+    out["ignored"] += len(twins)
     finished_names = {(p.parent, output_stem(p.name, cfg).lower()) for p in images}
     now = time.time()
     for p in images:

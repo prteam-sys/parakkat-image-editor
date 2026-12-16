@@ -520,6 +520,18 @@
         </div>
       </div>
       <div class="card">
+        <div class="label">Camera RAW</div>
+        <p style="margin:0" id="raw-line">…</p>
+        <div class="hint">Edit the photos straight from the camera file (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2…). Each one is developed in memory to a plain photo first and then edited like any other; the RAW file itself is never changed. <b>New, and not yet checked against photos from your camera:</b> look at the first results (the check pop-up shows them) and, if they come out too dark or too light, move the brightness. If a camera JPEG has the same name beside a RAW, the RAW is the one edited.</div>
+        <div class="row">
+          <label class="switch" style="margin:0"><input type="checkbox" id="raw-on" onchange="rawSet()"> Edit camera RAW files</label>
+          <label class="muted" for="raw-wb">White balance</label>
+          <select id="raw-wb" onchange="rawSet()"><option value="camera">As shot</option><option value="auto">Automatic</option></select>
+          <label class="muted" for="raw-ev">Brightness</label>
+          <input type="number" id="raw-ev" min="-2" max="3" step="0.25" value="0" style="width:84px" onchange="rawSet()" title="In stops: +1 is twice as bright, -1 half"> <span class="muted">stops</span>
+        </div>
+      </div>
+      <div class="card">
         <div class="label">Updates</div>
         <p style="margin:0">You're on version <b id="version">…</b></p>
         <div class="row">
@@ -631,6 +643,7 @@
       <button class="btn" id="rvp-find" hidden onclick="rvFind()" title="The original was moved: point at it, and a copy is kept">Find the original…</button>
       <button class="btn" id="rvp-giveup" hidden onclick="rvGiveUp()" title="Takes this photo to Needs your eyes so the check can go on to the next one">Move on to the next</button>
       <button class="btn" id="rvp-undo" onclick="rvUndo()">Undo</button>
+      <button class="btn primary" id="eyes-fix" onclick="eyesSave(false, true)" hidden title="Saves your marks, then opens Fix reflections with the blacks you marked already outlined and picked">Fix the reflections I marked</button>
       <button class="btn" id="eyes-retry" onclick="eyesSave(true)" hidden title="Saves your marks, then edits this photo again using the piece you outlined">Save and try again</button>
       <button class="btn" id="rvp-preview" onclick="rvPreview()" title="Show the photo without the picked ones, before finishing">Show without them</button>
       <button class="btn primary big" id="rvp-finish" onclick="rvFinish()">Finish this photo</button>
@@ -688,7 +701,7 @@ function showTab(name) {
   if (name === 'help' && !showTab.guide) api().get_naming_guide().then((g) => { $('#guide').innerHTML = g; showTab.guide = true; });
   if (name === 'learning') loadLearning();
   if (name === 'bank') loadBank();
-  if (name === 'settings') loadVault();
+  if (name === 'settings') { loadVault(); loadRaw(); }
 }
 document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -719,7 +732,7 @@ function render(st) {
   $('#n-already').textContent = st.last_scan.already_finished || 0;
   const cam = st.last_scan.camera_raw || 0;
   $('#cam-note').hidden = !cam;
-  if (cam) $('#cam-note').textContent = `${plural(cam, 'camera RAW file', 'camera RAW files')} found in this folder and left alone: editing straight from camera RAW comes in a later update. For now, export them as JPEG, PNG, TIFF or WebP.`;
+  if (cam) $('#cam-note').textContent = `${plural(cam, 'camera RAW file', 'camera RAW files')} found in this folder and left alone. To edit them, turn on Edit camera RAW files in Settings (or export them as JPEG, PNG, TIFF or WebP).`;
   $('#eyes-badge').textContent = eyes; $('#eyes-badge').hidden = !eyes;
   $('#update-chip').hidden = !(st.update && st.update.update_available);
   renderHero(st, pending, working);
@@ -1105,9 +1118,9 @@ async function openReviewPopup() {
   $('#rvp').hidden = false;
   await rvNext();
 }
-async function openFix(path) {  // "Fix reflections" on a finished photo: this window, for that one photo
+async function openFix(path, marked) {  // "Fix reflections" on a finished photo: this window, for that one photo; `marked`: with the blacks he painted in the marking window already picked
   if (rv.open) return;
-  rv.open = true; rv.later = false; rv.done = 0; rv.single = path; rv.sel = new Set(); rv.cands = []; rv.fixes = 0;
+  rv.open = true; rv.done = 0; rv.single = path; rv.marked = !!marked; rv.sel = new Set(); rv.cands = []; rv.fixes = 0;  // rv.later stays: a check he put off does not pop up again
   $('#rvp').hidden = false;
   await rvNext();
 }
@@ -1115,7 +1128,7 @@ function rvFailedReset() { rv.failed = null; $('#rvp-find').hidden = $('#rvp-giv
 function rvClose(msg) {
   rvFailedReset();
   const back = (rv.single || rv.eyes) && !$('#modal').hidden;
-  $('#rvp').hidden = true; rv.open = false; rv.single = null;
+  $('#rvp').hidden = true; rv.open = false; rv.single = null; rv.marked = false;
   if (rv.eyes) { rv.eyes = null; eyesMode(false); }
   if (msg) toast(msg);
   refresh();
@@ -1145,13 +1158,16 @@ async function rvNext() {
   rv.sel = new Set(); rv.cands = []; rv.fixes = 0; rv.failed = null; viewReset();
   $('#rvp-find').hidden = $('#rvp-giveup').hidden = true;
   $('#rvp-img').removeAttribute('src'); detailHide(); rvDraw(); rvState('Getting the photo ready…');
-  const r = await api().touchup_open(path);
+  const r = await (rv.single && rv.marked ? api().touchup_open_marked(path) : api().touchup_open(path));
   if (!r.ok) {  // never a dead end: find the original, or move this photo to Needs your eyes and go on
     rv.failed = path; $('#rvp-find').hidden = !r.can_relink; $('#rvp-giveup').hidden = !!rv.single;
     return rvState(r.why);
   }
   rv.cands = r.cands; rv.mode = r.mode; rv.sel = new Set(r.pre || []);
-  setImage(r.image); rvDraw(); rvState();
+  setImage(r.image); rvDraw();
+  const fm = r.from_marks;
+  rvState(!fm ? undefined : !fm.asked ? 'You have not marked a black reflection on this photo yet: tap one, or drag a loop round it.'
+    : `${fm.found ? `${plural(fm.found, 'black', 'blacks')} you marked ${fm.found === 1 ? 'is' : 'are'} outlined and picked: check ${fm.found === 1 ? 'it' : 'them'}, then press Remove.` : 'None of your marks had a black reflection I could outline.'}${fm.missed ? ` ${plural(fm.missed, 'mark', 'marks')} had no black inside to remove: paint closer round the black, or drag a loop.` : ''}`);
 }
 async function rvFind() { if (rv.failed) await findOriginal(rv.failed, () => rvNext()); }
 async function rvGiveUp() {
@@ -1215,7 +1231,7 @@ function eyesMode(on) {
   $('#rvp').classList.toggle('eyes', on);
   for (const id of ['#rvp-side']) $(id).hidden = on;
   for (const id of ['#eyes-side', '#eyes-labels']) $(id).hidden = !on;
-  $('#tool-pick').hidden = on; $('#rvp-preview').hidden = on; $('#eyes-retry').hidden = true; $('#rvp-undo').textContent = 'Undo';
+  $('#tool-pick').hidden = on; $('#rvp-preview').hidden = on; $('#eyes-retry').hidden = true; $('#eyes-fix').hidden = true; $('#rvp-undo').textContent = 'Undo';
   $('#rvp-title').textContent = on ? 'Mark the photo' : 'Check the black reflections';
   $('#rvp-later').textContent = on || rv.single ? 'Close' : 'Later';
 }
@@ -1289,8 +1305,9 @@ function eyesDraw() {
   $('#rvp-finish').textContent = 'Save feedback'; $('#rvp-finish').disabled = rv.busy || !$('#rvp-img').getAttribute('src') || !something;
   $('#rvp-undo').textContent = 'Undo last mark'; $('#rvp-undo').disabled = rv.busy || !E.strokes.length;
   $('#eyes-retry').hidden = !(E.which === 'raw' && E.strokes.some((g) => g.label === 'piece')); $('#eyes-retry').disabled = rv.busy;
+  $('#eyes-fix').hidden = !(E.which === 'finished' && E.strokes.some((g) => g.label === 'reflection')); $('#eyes-fix').disabled = rv.busy;
 }
-async function eyesSave(retry) {
+async function eyesSave(retry, fix) {
   const E = rv.eyes; if (!E || rv.busy) return;
   rv.busy = true; eyesDraw(); rvState('Saving…');
   try {
@@ -1298,6 +1315,7 @@ async function eyesSave(retry) {
     if (!r.ok) return rvState(r.why);
     E.savedN = E.strokes.length; E.savedNote = $('#eyes-note').value.trim(); E.base = eyesSig(E.strokes, E.savedNote, E.tags);
     try { localStorage.removeItem(eyesDraftKey(E)); } catch (err) { /* nothing to remove */ }
+    if (fix) { const p = E.path; rvClose(); rv.busy = false; return await openFix(p, true); }  // act on the marks at once (not busy any more: the Fix window draws its buttons from rv.busy)
     if (retry) { const t = await api().retry(E.path); if (t && t.ok === false) return rvState('Saved, but the photo could not be queued again.'); }
     rvClose(retry ? 'Saved: the tool is editing this photo again using your outline' : 'Saved with this photo: the tool learns from it');
   } finally { rv.busy = false; if (rv.eyes) eyesDraw(); }
@@ -1556,6 +1574,18 @@ async function loadVault() {
   const v = await api().vault_info();
   $('#vault-line').textContent = v.files ? `${plural(v.files, 'photo', 'photos')} kept, ${v.mb} MB.` : 'Nothing kept yet.';
   $('#vault-keep').checked = v.keep;
+}
+async function loadRaw() {
+  const r = await api().camera_raw_get();
+  $('#raw-on').checked = r.enabled; $('#raw-on').disabled = !r.available;
+  $('#raw-wb').value = r.white_balance; $('#raw-ev').value = r.exposure_ev;
+  $('#raw-line').textContent = !r.available ? "Camera RAW isn't supported in this copy of the app."
+    : r.enabled ? 'On: camera RAW files in your photos folder are edited.' : 'Off: camera RAW files are counted and left alone.';
+}
+async function rawSet() {
+  const r = await api().camera_raw_set($('#raw-on').checked, $('#raw-wb').value, parseFloat($('#raw-ev').value) || 0);
+  if (!r.ok) toast(r.why || 'Could not change that'); else if (r.added) toast(`${plural(r.added, 'camera RAW photo', 'camera RAW photos')} added to the queue`);
+  loadRaw(); refresh();
 }
 async function vaultSet(on) { await api().vault_set(on); loadVault(); toast(on ? 'Copies are kept' : 'Copies are no longer kept'); }
 async function vaultClear() {

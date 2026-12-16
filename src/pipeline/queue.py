@@ -32,7 +32,7 @@ import numpy as np
 from PIL import Image, ImageCms
 
 from app import feedback_log
-from image_engine import align, retouch, export, fidelity, naming, touchup
+from image_engine import align, retouch, export, fidelity, naming, rawdevelop, touchup
 from calibration import reflection_model
 from pipeline import held, vault
 from pipeline.state import JobStateDB
@@ -52,7 +52,10 @@ def read_image(path: Path):
     Mac photo is usually Display P3) is converted to sRGB here; otherwise its
     colours would come out duller than shot. Untagged photos (all Neuroviz
     raws so far) are taken as sRGB, as browsers do.
+    A camera RAW file is developed in memory (rawdevelop) first.
     Never raises: a missing, empty, cut-off or unreadable file gives None (why_unreadable says which)."""
+    if Path(path).suffix.lower() in naming.CAMERA_RAW_EXTENSIONS:
+        return rawdevelop.develop(path)
     try:
         data = np.fromfile(str(path), dtype=np.uint8)
     except (OSError, ValueError):
@@ -103,8 +106,7 @@ def why_unreadable(path: Path | str) -> str:
                 "downloaded to this Mac yet. Wait for it, or download it in Finder, then Try again.")
     ext = p.suffix.lower()
     if ext in naming.CAMERA_RAW_EXTENSIONS:
-        return (f"This is a camera RAW file ({ext}). Editing straight from camera RAW comes in a later update; "
-                "for now export it as a JPEG, PNG, TIFF or WebP.")
+        return rawdevelop.explain(p)
     if ext not in naming.IMAGE_EXTENSIONS:
         return f"{ext or 'This'} isn't a photo type the tool reads (JPEG, PNG, TIFF and WebP are)."
     return ("The file is damaged or cut off (it may not have finished copying), or it isn't really a photo. "
@@ -182,6 +184,7 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
     raises for an expected failure mode -- those become 'exception'
     outcomes, not crashed workers. The file name never stops a photo: it is
     only read for the SKU, to double-check against the catalogue."""
+    rawdevelop.configure(cfg)
     parsed = naming.parse_filename(path.name, cfg)
     sku = parsed.sku if parsed else None
 

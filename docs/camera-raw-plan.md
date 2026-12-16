@@ -1,9 +1,18 @@
-# Editing straight from camera RAW (planned, not built)
+# Editing straight from camera RAW (built in 0.16.0, off by default, not tuned)
 
-The owner asked (2026-12-16) for a future update that edits the whole photo from the
-camera's own RAW file. This page records what is known, what is not, and the plan.
-Nothing here is built; 0.15.0 only counts camera RAW files and leaves them alone
-(`naming.CAMERA_RAW_EXTENSIONS`, `watcher.scan_once` → `camera_raw`, shown on the home page).
+The owner asked (2026-12-16) for the tool to edit the whole photo from the camera's own RAW file.
+
+**Status (0.16.0).** Built behind *Settings → Camera RAW → Edit camera RAW files* (default off):
+`image_engine/rawdevelop.py` (rawpy / LibRaw → 8-bit sRGB in memory, camera white balance, no
+auto-brightness, `exposure_ev` −2…+3), `queue.read_image`, `watcher._images`, vault keeps the RAW,
+plain-words failures, selftest decodes a generated DNG. Proven with generated DNG files through the
+real LibRaw and the real window; **not** proven on photos from Sanal's camera, so the look and
+brightness are untuned (the *Not known* list below still stands), nor inside the built Mac app
+(CI), nor on Intel Macs. What stays to do: items 1–4 under *Not known*, then plan step 1 (measure)
+and 4 (check on real photos) before switching the default on.
+Before 0.16.0 the tool only counted camera RAW files and left them alone
+(`naming.CAMERA_RAW_EXTENSIONS`, `watcher.scan_once` → `camera_raw`, shown on the home page); that is
+still what happens while the switch is off.
 
 ## What the tool edits today
 

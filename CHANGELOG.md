@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.16.0 — edit straight from camera RAW (behind a switch); fix the reflections you marked (2026-12-16)
+
+The owner: build the two features left over from 0.15.0, then do a full QA and QC.
+
+- **Camera RAW editing, off until switched on** (*Settings → Camera RAW*). CR2, CR3, NEF, ARW,
+  DNG, RAF, ORF, RW2 and the other types in `naming.CAMERA_RAW_EXTENSIONS` are developed in
+  memory by LibRaw (`rawpy`, new `image_engine/rawdevelop.py`) to an 8-bit sRGB photo (camera
+  white balance, no automatic brightening, optional brightness −2…+3 stops), then go through
+  the unchanged engine. The RAW file is never modified and is kept as the vault original (large).
+  A camera JPEG with the same name beside a RAW is left alone (the RAW is the one edited).
+  A RAW that cannot be decoded is explained in plain words (unsupported camera / damaged or cut
+  off / other). Settings: `camera_raw {enabled, white_balance, exposure_ev}`, default **off**
+  because the develop step has not been tuned on photos from Sanal's camera (see
+  `docs/camera-raw-plan.md`). Switching it on scans the folders at once and says how many RAW
+  photos were added. `rawpy` is in `requirements.txt` and the macOS `setup.py` packages; the
+  built app's `--selftest` decodes a generated DNG (`camera_raw=` in its output).
+- **Fix the reflections I marked.** In the marking window, on a finished photo, once a *black
+  reflection* is painted a button *Fix the reflections I marked* saves the marks and opens the
+  Fix window with each painted spot already outlined and picked (`Api.touchup_open_marked`);
+  the message says how many were found and how many had no black inside. The marks are still
+  saved as feedback, so the tool keeps learning from them.
+- **Found by the 0.16.0 QA (page-only bug, no unit test can see it):** the new button opened
+  the Fix window while the marking window's busy flag was still set, so *Remove … and save*
+  stayed greyed out. Fixed in `eyesSave`. A 0.15.0 test that pinned the old "camera RAW isn't
+  edited" wording was updated to the new plain-words explanation.
+- Tests: `tests/test_camera_raw.py` (7) and `tests/test_marked_reflections.py` (2).
+
+Not proven: how RAW files from Sanal's own camera look (needs a few RAW files with his finals);
+that `rawpy` bundles correctly into the built Mac app (the CI build and its `--selftest` show it);
+Intel Macs (no `rawpy` wheel for them).
+
 ## 0.15.0 — marking a photo never loses your work; errors in plain words (2026-12-16)
 
 The owner: after highlighting all the areas that need correction the tool showed an error

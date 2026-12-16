@@ -2,6 +2,7 @@ opencv-python-headless==4.*
 numpy
 scikit-image
 pillow
+rawpy  # camera RAW files (LibRaw); the app still runs without it, camera RAW is then left alone
 pywebview
 pytest
 

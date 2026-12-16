@@ -29,6 +29,7 @@ if not getattr(sys, "frozen", False):
 
 from app import __version__, feedback_log  # noqa: E402
 from app.update_checker import check_for_update  # noqa: E402
+from image_engine import rawdevelop  # noqa: E402
 from image_engine.naming import GUIDE_HTML  # noqa: E402
 from pipeline import held, vault
 from pipeline.queue import (add_sku, destination, folder_gone, process_one, read_image, run_batch, save_finished,  # noqa: E402
@@ -63,6 +64,7 @@ def load_config() -> dict:
     cfg = json.loads(CONFIG_DEFAULT.read_text(encoding="utf-8"))
     if CONFIG_LOCAL.exists():
         cfg = _deep_merge(cfg, json.loads(CONFIG_LOCAL.read_text(encoding="utf-8")))
+    rawdevelop.configure(cfg)  # the camera RAW settings are read wherever a photo is opened
     return cfg
 
 
@@ -727,17 +729,23 @@ class Api:
     def touchup_paint(self, points: list, radius: float):
         """Sanal paints a black exactly (zoomed in, with a brush `radius` wide as a share of the view):
         the painted area, plus its soft edge, is outlined ready to pick. Nothing is judged by darkness: he decided."""
-        import cv2
         import numpy as np
-        from image_engine import touchup
         t = self._touch
         if t is None:
             return {"ok": False, "why": "Open a photo first."}
-        img = t["stack"][-1]
         x0, y0, side = t["crop"]
         r = max(1, round(min(max(float(radius), 0.0005), 0.2) * side))
         pts = np.array([[x0 + min(1, max(0, float(px))) * side, y0 + min(1, max(0, float(py))) * side]
                         for px, py in points[:4000]], np.int32).reshape(-1, 2)
+        return self._paint_pixels(pts, r)
+
+    def _paint_pixels(self, pts, r: int):
+        """A black painted exactly: a brush `r` pixels wide along `pts` (canvas pixels), outlined ready to pick."""
+        import cv2
+        import numpy as np
+        from image_engine import touchup
+        t = self._touch
+        img = t["stack"][-1]
         paint = np.zeros(img.shape[:2], np.uint8)
         for k, (px, py) in enumerate(pts):
             cv2.circle(paint, (int(px), int(py)), r, 1, -1)
@@ -747,6 +755,35 @@ class Api:
                                               self.cfg["retouch"]["reflection_lift"], exact=True)
         x, y = (int(v) for v in pts.mean(axis=0)) if len(pts) else (0, 0)
         return self._add_manual(mask, why, x, y, merge=True)
+
+    def touchup_open_marked(self, path: str):
+        """Fix reflections, opened with the blacks Sanal painted as "A black reflection" on the finished photo (in the marking
+        window) already outlined and picked, so his feedback is acted on at once: he checks them and presses Remove."""
+        import numpy as np
+        from calibration import learn
+        opened = self.touchup_open(path)
+        if not opened.get("ok"):
+            return opened
+        r = learn.load(Path(self.folders["reviews"]), Path(path)) or {}
+        strokes = [g for g in r.get("regions", []) if g["label"] == "reflection"] if r.get("regions_on", "raw") == "finished" else []
+        t = self._touch
+        canvas_h, canvas_w = t["product"].shape
+        fw, fh = self.cfg["export_sizes"]["shopify"]["size"]  # the finished photo he marked is the Shopify size, fitted
+        s = min(fw / canvas_w, fh / canvas_h)
+        ox, oy = (fw - int(canvas_w * s)) / 2, (fh - int(canvas_h * s)) / 2
+        ids, missed = [], 0
+        for g in strokes:
+            pts = np.array([[(min(1, max(0, x)) * fw - ox) / s, (min(1, max(0, y)) * fh - oy) / s] for x, y in g["pts"][:4000]])
+            pts = np.clip(pts, [0, 0], [canvas_w - 1, canvas_h - 1]).astype(np.int32).reshape(-1, 2)
+            got = self._paint_pixels(pts, max(1, round(float(g["r"]) * fw / s))) if len(pts) else {"ok": False}
+            if got.get("ok"):
+                ids.append(got["id"])
+            else:
+                missed += 1
+        ids = list(dict.fromkeys(ids))
+        cands = self._touch_cands()
+        return {**opened, "marks": self._touch_marks(), "cands": cands, "pre": ids,
+                "from_marks": {"asked": len(strokes), "found": len(ids), "missed": missed}}
 
     def touchup_region(self, x0: float, y0: float, x1: float, y1: float, px: int = 1600):
         """A closer look: the part of the view between these shares, at full detail (the view itself is
@@ -1276,15 +1313,18 @@ class Api:
     def choose_photos(self):
         """Pick photos from anywhere (no copying them into the photos folder). They are edited in
         place: finished photos are saved beside each one, or in the separate folder if that is on."""
-        from image_engine.naming import IMAGE_EXTENSIONS
+        from image_engine.naming import CAMERA_RAW_EXTENSIONS, IMAGE_EXTENSIONS
         from pipeline.queue import finished_photo
+        raw_on = rawdevelop.enabled(self.cfg)
+        types = "*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff" + ("".join(";*" + e for e in sorted(CAMERA_RAW_EXTENSIONS)) if raw_on else "")
         picked, why = self._dialog("OPEN", directory=self.folders["incoming_raw"], allow_multiple=True,
-                                   file_types=("Photos (*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff)",))
+                                   file_types=(f"Photos ({types})",))
         if why:
             return {**self.get_state(), "error": why}
         new = skipped = 0
         for p in map(Path, picked):
-            if p.suffix.lower() not in IMAGE_EXTENSIONS or not p.is_file() or finished_photo(p, self.cfg, self.folders):
+            if not (p.suffix.lower() in IMAGE_EXTENSIONS or (raw_on and p.suffix.lower() in CAMERA_RAW_EXTENSIONS)) \
+                    or not p.is_file() or finished_photo(p, self.cfg, self.folders):
                 skipped += 1
                 continue
             job = self.db.get(str(p))
@@ -1310,6 +1350,32 @@ class Api:
         save_local({"watch_folder": bool(on)})
         self._reload()
         return self.get_state()
+
+    # --- camera RAW ---
+    def camera_raw_get(self):
+        """The camera RAW settings, and whether this copy of the app can decode camera RAW at all."""
+        s = {**rawdevelop.DEFAULTS, **(self.cfg.get("camera_raw") or {})}
+        return {"enabled": bool(s["enabled"]), "white_balance": s["white_balance"], "exposure_ev": float(s["exposure_ev"]),
+                "available": rawdevelop.available(), "ev_range": list(rawdevelop.EV_RANGE)}
+
+    def camera_raw_set(self, enabled: bool, white_balance: str = "camera", exposure_ev: float = 0.0):
+        """Edit camera RAW files (or leave them alone), how they are developed first. Switching on looks at the folder at once."""
+        try:
+            ev = min(max(float(exposure_ev), rawdevelop.EV_RANGE[0]), rawdevelop.EV_RANGE[1])
+        except (TypeError, ValueError):
+            ev = 0.0
+        wb = white_balance if white_balance in ("camera", "auto") else "camera"
+        if enabled and not rawdevelop.available():
+            return {**self.camera_raw_get(), "ok": False, "why": "Camera RAW isn't supported in this copy of the app."}
+        save_local({"camera_raw": {"enabled": bool(enabled), "white_balance": wb, "exposure_ev": round(ev, 2)}})
+        self._reload()
+        self._thumbs.clear()
+        added = 0
+        if enabled:
+            added = self._scan()["new"]
+            if added and not self._paused:
+                self._start_batch()
+        return {**self.camera_raw_get(), "ok": True, "added": added}
 
     def set_finish_review(self, on: bool):
         save_local({"finish_review": {"enabled": bool(on)}})
@@ -1484,11 +1550,15 @@ def selftest() -> int:
     # 0.15.0: a copy of the original is kept in the app's own folder, so marks and reviews survive the file being moved.
     kept = vault._find(Path(folders["vault"]), "originals", raws[0])  # the copy itself: find_original would return the file where it is
     vaulted = kept is not None and kept.stat().st_size == raws[0].stat().st_size and vault.usage(Path(folders["vault"]))["files"] >= 2
-    ok = (fixed and learned and reviewed and marked and held and banked and vaulted and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
+    # 0.16.0: LibRaw (inside the built app too) decodes a camera RAW file, and the marked reflections come up picked.
+    rawdevelop.write_test_dng(home / "selftest.dng", img[:600, :800])
+    dev = rawdevelop.develop(home / "selftest.dng")
+    camera = rawdevelop.available() and dev is not None and dev.shape == (600, 800, 3) and bool(dev.any())
+    ok = (fixed and learned and reviewed and marked and held and banked and vaulted and camera and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
           and "IMG_0001 edited.webp" in exports and "SELF-1.5_1.webp" in exports
           and again == {"new": 0, "already_finished": 0, "ignored": 2, "camera_raw": 0} and UI_INDEX.exists())
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
-          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} learned={bool(learned)} reviews={reviewed} marks={marked} held={held} bank={banked} vault={vaulted} sku={labelled} config={CONFIG_DEFAULT}")
+          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} learned={bool(learned)} reviews={reviewed} marks={marked} held={held} bank={banked} vault={vaulted} camera_raw={camera} sku={labelled} config={CONFIG_DEFAULT}")
     if not ok:
         print(json.dumps(feedback_log.read_recent(Path(folders["logs"])), indent=1))
     return 0 if ok else 1

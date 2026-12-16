@@ -290,8 +290,12 @@ attach_version` take a `source` (the copy to read) and file everything under the
 never fail for a missing picture. `Api.relink_original` lets him point at the file for photos
 edited before the vault (checked: readable, and `learn.same_photo` as the finished photo).
 `queue.read_image` never raises; `why_unreadable` gives the reason; `main._guard` returns plain
-sentences. Camera RAW is counted by the scanner and not queued (`docs/camera-raw-plan.md`).
-Tests: `tests/test_vault_and_errors.py`.
+sentences. Camera RAW is counted by the scanner and left alone unless `camera_raw.enabled` is on (0.16.0):
+then `image_engine/rawdevelop.py` develops it in memory (rawpy / LibRaw: camera white balance, sRGB,
+8-bit, `exposure_ev` −2…+3) and `queue.read_image` hands the result to the unchanged engine; see
+`docs/camera-raw-plan.md`. `Api.touchup_open_marked` opens the Fix window with the painted
+*black reflection* marks of a finished photo already outlined and picked.
+Tests: `tests/test_vault_and_errors.py`, `tests/test_camera_raw.py`, `tests/test_marked_reflections.py`.
 
 ## Modifying this safely
 
