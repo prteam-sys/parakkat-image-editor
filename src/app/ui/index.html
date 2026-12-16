@@ -177,6 +177,8 @@
   .labels button i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); display: inline-block; box-shadow: 0 0 0 1px rgba(255,255,255,.5); }
   .labels button.on { background: var(--c); color: #000; }
   .labels button.on i { box-shadow: 0 0 0 1px #000; background: #fff; }
+  .ph.missing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; text-align: center; color: var(--muted); font-size: 13px; }
+  .ph.missing p { margin: 0; max-width: 320px; }
   .eyes-mark { display: flex; align-items: center; gap: 9px; padding: 6px 9px; margin-bottom: 6px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; font-size: 13px; }
   .eyes-mark i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); flex: none; }
   .eyes-mark span { flex: 1; }
@@ -190,6 +192,7 @@
   .rvp-side h4 { margin: 12px 0 6px; font-size: 12.5px; color: var(--faint); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .rvp-fig.busy { cursor: progress; }
   .rvp-fig.busy #rvp-img { opacity: .8; }
+  #rvp-img:not([src]) { visibility: hidden; }  /* no photo (still loading, or it can't be opened): no broken-image icon */
   #rvp-svg polygon { vector-effect: non-scaling-stroke; stroke-linejoin: round; }
   #rvp-svg .halo { fill: none; stroke: #fff; stroke-width: 7px; opacity: .9; }
   #rvp-svg .cand { fill: rgba(255, 43, 214, .22); stroke: #ff2bd6; stroke-width: 3.5px; animation: rvpulse 1.6s ease-in-out infinite; }
@@ -292,6 +295,7 @@
     <button class="active" data-tab="edit">Edit photos</button>
     <button data-tab="eyes">Needs your eyes <span class="badge" id="eyes-badge" hidden>0</span></button>
     <button data-tab="learning">Reviews &amp; learning</button>
+    <button data-tab="bank">Photo bank</button>
     <button data-tab="help">Help</button>
     <button data-tab="feedback">Feedback</button>
     <button data-tab="settings">Settings</button>
@@ -356,12 +360,13 @@
       <button class="btn primary" onclick="openReviewPopup(true)">Check them now</button>
     </div>
 
+    <p class="muted" id="cam-note" hidden style="margin:0 0 12px"></p>
     <div class="stats">
-      <div class="card stat"><div class="n" id="n-waiting">0</div><div class="t">Waiting</div></div>
+      <div class="card stat"><div class="n" id="n-waiting">0</div><div class="t">In the queue</div></div>
       <div class="card stat"><div class="n" id="n-working">0</div><div class="t">Editing now</div></div>
       <div class="card stat done"><div class="n" id="n-done">0</div><div class="t">Finished by the tool</div></div>
       <div class="card stat eyes" onclick="showTab('eyes')" title="See them"><div class="n" id="n-eyes">0</div><div class="t">Need your eyes</div></div>
-      <div class="card stat"><div class="n" id="n-already">0</div><div class="t">Already finished, skipped</div></div>
+      <div class="card stat"><div class="n" id="n-already">0</div><div class="t">Your own edits, skipped</div></div>
     </div>
 
     <div class="cols">
@@ -379,9 +384,11 @@
 
   <!-- ================= NEEDS YOUR EYES ================= -->
   <section class="tab" id="tab-eyes">
-    <p class="intro">The tool wasn't sure about these, so it <b>didn't save anything</b> for them. Look at each one:
-      fix it by hand and press <b>Done, I fixed it</b>, or press <b>Try again</b>. To help the tool learn, press <b>Give feedback &amp; mark areas</b>
-      (paint where the piece is or what is wrong, and say why) or <b>Add my version…</b> (your own retouched photo of the same shot).</p>
+    <p class="intro">These photos stopped, and nothing was saved for them. Each card says why and what to do next.
+      A photo the tool <b>couldn't open</b> needs its file fixed first (copy it again from the original), then <b>Try again</b>.
+      For the others you can <b>Try again</b>, fix the photo by hand and press <b>Done, I fixed it</b>, or teach the tool with
+      <b>Give feedback &amp; mark areas</b> (paint where the piece is or what is wrong, and say why) or <b>Add my version…</b> (your own retouched photo of the same shot).</p>
+    <div class="row" style="margin:0 0 12px"><button class="btn" id="eyes-all" hidden onclick="retryAll()" title="Puts every photo on this list back in the queue">Try all again</button></div>
     <div class="eyes-list" id="eyes-list"></div>
   </section>
 
@@ -416,7 +423,25 @@
         <div id="lr-pointed" class="muted"></div>
       </div>
     </div>
-    <div class="card" id="bank" style="margin-top:16px">
+    <div class="cols" style="grid-template-columns: 1.4fr 1fr">
+      <div class="card">
+        <h3>Changes made</h3>
+        <div id="lr-changes"></div>
+      </div>
+      <div class="card">
+        <h3>Send your reviews</h3>
+        <p class="muted" style="margin-top:0">Packs every review, with its photos and your versions, into one file to send on
+          WhatsApp. The next update learns from them too, including what the tool can't change by itself yet.</p>
+        <button class="btn" onclick="shareReviews()">Send reviews…</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= PHOTO BANK ================= -->
+  <section class="tab" id="tab-bank">
+    <p class="intro">Teach the tool from the photos Sanal already has. This is separate from reviewing single photos: it reads whole folders
+      of his RAW, Neuroviz and final photos, measures where the tool differs from his finals, and offers changes that held up on photos it did not learn from.</p>
+    <div class="card" id="bank">
       <h3 style="margin-top:0">Learn from the photo bank</h3>
       <p class="muted" style="margin:0">Point the tool at the photos Sanal already has, in as many folders as needed, for each of the three sets.
         The photos are only read: nothing is moved, copied or changed. They are joined by the SKU and shot number in the file name
@@ -445,18 +470,6 @@
           <div class="row" style="margin-top:6px"><button class="btn small" onclick="bankNotes()">Save Claude's answer</button></div></li>
         <li><button class="btn small" onclick="bankSend()">Send to Vivek…</button> one file with the sheets, numbers and Claude's answer, to send on WhatsApp.</li>
       </ol>
-    </div>
-    <div class="cols" style="grid-template-columns: 1.4fr 1fr">
-      <div class="card">
-        <h3>Changes made</h3>
-        <div id="lr-changes"></div>
-      </div>
-      <div class="card">
-        <h3>Send your reviews</h3>
-        <p class="muted" style="margin-top:0">Packs every review, with its photos and your versions, into one file to send on
-          WhatsApp. The next update learns from them too, including what the tool can't change by itself yet.</p>
-        <button class="btn" onclick="shareReviews()">Send reviews…</button>
-      </div>
     </div>
   </section>
 
@@ -498,6 +511,15 @@
         </div>
       </div>
       <div class="card">
+        <div class="label">Kept copies</div>
+        <p style="margin:0" id="vault-line">…</p>
+        <div class="hint">The app keeps a copy of each original it edits, and of each finished photo, in its own folder. That is why feedback, reviews and Fix reflections still work after you move, rename or delete the photos. Copies of photos finished long ago are removed by themselves.</div>
+        <div class="row">
+          <label class="switch" style="margin:0"><input type="checkbox" id="vault-keep" onchange="vaultSet(this.checked)"> Keep copies</label>
+          <button class="btn" onclick="vaultClear()" title="Removes the copies, except those of photos still waiting for a check or stopped">Clear kept copies</button>
+        </div>
+      </div>
+      <div class="card">
         <div class="label">Updates</div>
         <p style="margin:0">You're on version <b id="version">…</b></p>
         <div class="row">
@@ -516,7 +538,7 @@
       <h3 id="cmp-title"></h3>
       <div class="spacer"></div>
       <button class="btn" id="cmp-fix" title="Remove black camera reflections: tap them, or paint exactly the area">Fix reflections</button>
-      <button class="btn" id="cmp-mark" title="Paint on the photo to show the tool what is wrong, what is fine, or where the piece is">Mark areas…</button>
+      <button class="btn" id="cmp-mark" title="Paint on the photo to show the tool what is wrong, what is fine, or where the piece is; then press Save feedback">Give feedback…</button>
       <button class="btn" id="cmp-mine-btn" title="Pick your own retouched photo of this shot: the tool learns the process and the result from it">Add my version…</button>
       <button class="btn" id="cmp-sku" title="Adds the SKU under the product on a copy of this photo, in a 'With SKU' folder">Add SKU</button>
       <button class="btn" id="cmp-open">Open photo</button>
@@ -601,10 +623,13 @@
         <p style="margin:0 0 6px" id="eyes-version-note">Retouched this one yourself? Add it: the tool learns the process and the result from your version.</p>
         <img id="eyes-version-img" alt="Your version" hidden style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:6px">
         <button class="btn" id="eyes-version" onclick="eyesVersion()">Add my version…</button>
+        <button class="btn primary" id="eyes-find" hidden onclick="eyesFind()" title="The original was moved: point at it, and a copy is kept">Find the original…</button>
       </aside>
     </div>
     <div class="touch-bar">
       <span id="rvp-msg" class="muted"></span><div class="spacer"></div>
+      <button class="btn" id="rvp-find" hidden onclick="rvFind()" title="The original was moved: point at it, and a copy is kept">Find the original…</button>
+      <button class="btn" id="rvp-giveup" hidden onclick="rvGiveUp()" title="Takes this photo to Needs your eyes so the check can go on to the next one">Move on to the next</button>
       <button class="btn" id="rvp-undo" onclick="rvUndo()">Undo</button>
       <button class="btn" id="eyes-retry" onclick="eyesSave(true)" hidden title="Saves your marks, then edits this photo again using the piece you outlined">Save and try again</button>
       <button class="btn" id="rvp-preview" onclick="rvPreview()" title="Show the photo without the picked ones, before finishing">Show without them</button>
@@ -662,6 +687,8 @@ function showTab(name) {
   document.querySelectorAll('section.tab').forEach((s) => s.classList.toggle('active', s.id === 'tab-' + name));
   if (name === 'help' && !showTab.guide) api().get_naming_guide().then((g) => { $('#guide').innerHTML = g; showTab.guide = true; });
   if (name === 'learning') loadLearning();
+  if (name === 'bank') loadBank();
+  if (name === 'settings') loadVault();
 }
 document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -690,6 +717,9 @@ function render(st) {
   $('#n-done').textContent = c.done || 0;
   $('#n-eyes').textContent = eyes;
   $('#n-already').textContent = st.last_scan.already_finished || 0;
+  const cam = st.last_scan.camera_raw || 0;
+  $('#cam-note').hidden = !cam;
+  if (cam) $('#cam-note').textContent = `${plural(cam, 'camera RAW file', 'camera RAW files')} found in this folder and left alone: editing straight from camera RAW comes in a later update. For now, export them as JPEG, PNG, TIFF or WebP.`;
   $('#eyes-badge').textContent = eyes; $('#eyes-badge').hidden = !eyes;
   $('#update-chip').hidden = !(st.update && st.update.update_available);
   renderHero(st, pending, working);
@@ -781,9 +811,10 @@ function renderJobs(j) {
 
 function renderEyes(items) {
   const list = $('#eyes-list');
-  const key = items.map((i) => [i.path, i.status, i.marks, i.mine, i.review].join(':')).join('|');
+  const key = items.map((i) => [i.path, i.status, i.kind, i.marks, i.mine, i.review].join(':')).join('|');
   if (renderEyes.key === key) return;  // unchanged: don't reload thumbnails
   renderEyes.key = key;
+  $('#eyes-all').hidden = items.length < 2;
   if (!items.length) {
     list.replaceChildren(h('div', { class: 'card empty' }, icon('i-check', 40), 'Nothing needs your eyes right now.'));
     return;
@@ -791,26 +822,42 @@ function renderEyes(items) {
   list.replaceChildren(...items.map((job) => {
     const ph = h('div', { class: 'ph' });
     api().thumb(job.path, 'raw', 260).then((src) => { if (src) ph.replaceWith(h('img', { src, alt: job.name })); });
+    const unreadable = job.kind === 'unreadable', crashed = job.kind === 'crashed';
+    // A photo that can't be read has nothing to mark and no version to compare: only what can fix it is offered.
+    const btns = [
+      unreadable ? null : h('button', { class: 'btn primary', onclick: () => openEyes(job.path, 'raw'), title: 'Paint on the photo to show the tool what is wrong or where the piece is, and tell it why' }, 'Give feedback & mark areas'),
+      unreadable ? null : h('button', { class: 'btn', onclick: () => needsVersion(job.path), title: 'Pick your own retouched photo of this shot: the tool learns the process and the result' }, 'Add my version…'),
+      h('button', { class: unreadable || crashed ? 'btn primary' : 'btn', onclick: () => act(api().retry(job.path), 'Back in the queue') }, icon('i-refresh'), 'Try again'),
+      crashed ? h('button', { class: 'btn', onclick: () => showTab('feedback') }, 'Send the log…') : null,
+      h('button', { class: 'btn', onclick: () => reveal(api().open_photo(job.path, 'raw')) }, 'Open photo'),
+      h('button', { class: 'btn', onclick: () => reveal(api().show_in_finder(job.path, 'raw')) }, 'Show in Finder'),
+      h('button', { class: 'btn ok', onclick: () => act(api().mark_handled(job.path), 'Marked as fixed') }, icon('i-check'), 'Done, I fixed it'),
+    ].filter(Boolean);
     return h('div', { class: 'card eye' }, ph, h('div', {},
       h('div', { class: 'file' }, job.name),
       h('div', { class: 'where' }, job.folder || folderName(state && state.folders.incoming_raw)),
       h('div', { class: 'why' }, job.reason || 'The tool stopped on this photo.'),
       (job.marks || job.mine || job.review) ? h('div', { class: 'muted', style: 'font-size:12.5px;margin:2px 0 6px' },
         [job.marks ? `${plural(job.marks, 'mark', 'marks')} saved` : '', job.mine ? 'your version saved' : '', job.review && !job.marks && !job.mine ? 'feedback saved' : ''].filter(Boolean).join(' · ')) : null,
-      h('div', { class: 'row' },
-        h('button', { class: 'btn primary', onclick: () => openEyes(job.path, 'raw'), title: 'Paint on the photo to show the tool what is wrong or where the piece is, and tell it why' }, 'Give feedback & mark areas'),
-        h('button', { class: 'btn', onclick: () => needsVersion(job.path), title: 'Pick your own retouched photo of this shot: the tool learns the process and the result' }, 'Add my version…'),
-        h('button', { class: 'btn', onclick: () => api().open_photo(job.path, 'raw') }, 'Open photo'),
-        h('button', { class: 'btn', onclick: () => api().show_in_finder(job.path, 'raw') }, 'Show in Finder'),
-        h('button', { class: 'btn', onclick: () => act(api().retry(job.path), 'Back in the queue') }, icon('i-refresh'), 'Try again'),
-        h('button', { class: 'btn ok', onclick: () => act(api().mark_handled(job.path), 'Marked as fixed') }, icon('i-check'), 'Done, I fixed it'),
-      )));
+      h('div', { class: 'row' }, ...btns)));
   }));
+}
+async function retryAll() {
+  const items = (await api().list_jobs()).needs_eyes;
+  for (const j of items) await api().retry(j.path);
+  toast(`${plural(items.length, 'photo', 'photos')} back in the queue`); renderEyes.key = null; refresh();
 }
 
 async function needsVersion(path) {
   const r = await api().review_add_version(path);
   if (r.ok) { toast('Your version is saved with this photo'); renderEyes.key = null; refresh(); } else if (r.why) toast(r.why);
+}
+
+async function reveal(p) { const r = await p; if (r && r.ok === false && r.why) toast(r.why); }
+async function findOriginal(path, then) {  // the original was moved: Sanal points at it, and a copy is kept
+  const r = await api().relink_original(path);
+  if (r.ok) { toast('Found: a copy is kept, so this photo works even if the file moves again'); if (then) then(); } else if (r.why) toast(r.why);
+  return r;
 }
 
 // ---------------- compare ----------------
@@ -824,12 +871,15 @@ async function openCompare(path) {
   for (const id of ['#cmp-before', '#cmp-after']) $(id).replaceWith(h('div', { class: 'ph', id: id.slice(1) }));
   $('#cmp-after-name').textContent = ''; $('#cmp-check').textContent = '';
   $('#cmp-sku').onclick = () => addSkuOne(path);
-  $('#cmp-open').onclick = () => api().open_photo(path, 'finished');
-  $('#cmp-show').onclick = () => api().show_in_finder(path, 'finished');
+  $('#cmp-open').onclick = () => reveal(api().open_photo(path, 'finished'));
+  $('#cmp-show').onclick = () => reveal(api().show_in_finder(path, 'finished'));
   $('#modal').hidden = false;
   const r = await api().compare(path);
   if (r.before) $('#cmp-before').replaceWith(h('img', { src: r.before, id: 'cmp-before', alt: 'Before' }));
+  else $('#cmp-before').replaceWith(h('div', { class: 'ph missing', id: 'cmp-before' }, h('p', {}, r.before_why),
+    h('button', { class: 'btn small', onclick: () => findOriginal(path, () => openCompare(path)) }, 'Find the original…')));
   if (r.after) $('#cmp-after').replaceWith(h('img', { src: r.after, id: 'cmp-after', alt: 'After' }));
+  else $('#cmp-after').replaceWith(h('div', { class: 'ph missing', id: 'cmp-after' }, h('p', {}, r.after_why)));
   $('#cmp-after-name').textContent = r.finished_name;
   $('#cmp-fix').textContent = r.to_check ? `Fix reflections (${r.to_check} found)` : 'Fix reflections';
   $('#cmp-check').textContent = r.fidelity
@@ -897,7 +947,6 @@ async function addVersion() {
 async function loadLearning() {
   const s = await api().learning_summary();
   renderLearning(s);
-  loadBank();
 }
 // ---------------- the photo bank ----------------
 let bankTimer = 0;
@@ -1070,7 +1119,7 @@ function rvLater() {
   const E = rv.eyes;
   if (E) {  // marking: closing throws the unsaved marks away, so ask once
     if ((E.strokes.length !== E.savedN || $('#eyes-note').value.trim() !== (E.savedNote || '')) && !E.warned) {
-      E.warned = true; return rvState('You have marks that are not saved. Press Close again to throw them away, or Save feedback.');
+      E.warned = true; return rvState('You have marks that are not saved. Press Close again to leave: they are kept and come back when you open this photo again. Or press Save feedback.');
     }
     return rvClose();
   }
@@ -1087,12 +1136,21 @@ async function rvNext() {
     path = w[0].path; $('#rvp-which').textContent = `Photo ${rv.done + 1} of ${rv.done + w.length} · ${w[0].name}`;
   }
   $('#rvp-later').textContent = rv.single ? 'Close' : 'Later';
-  rv.sel = new Set(); rv.cands = []; rv.fixes = 0; viewReset();
+  rv.sel = new Set(); rv.cands = []; rv.fixes = 0; rv.failed = null; viewReset();
+  $('#rvp-find').hidden = $('#rvp-giveup').hidden = true;
   $('#rvp-img').removeAttribute('src'); detailHide(); rvDraw(); rvState('Getting the photo ready…');
   const r = await api().touchup_open(path);
-  if (!r.ok) return rvState(r.why);
+  if (!r.ok) {  // never a dead end: find the original, or move this photo to Needs your eyes and go on
+    rv.failed = path; $('#rvp-find').hidden = !r.can_relink; $('#rvp-giveup').hidden = !!rv.single;
+    return rvState(r.why);
+  }
   rv.cands = r.cands; rv.mode = r.mode; rv.sel = new Set(r.pre || []);
   setImage(r.image); rvDraw(); rvState();
+}
+async function rvFind() { if (rv.failed) await findOriginal(rv.failed, () => rvNext()); }
+async function rvGiveUp() {
+  if (!rv.failed) return;
+  await api().touchup_give_up(rv.failed); rv.failed = null; toast('Moved to Needs your eyes'); await rvNext();
 }
 function setImage(src) { $('#rvp-img').src = src; detailHide(); detailSoon(); }
 function rvState(msg) {
@@ -1164,12 +1222,33 @@ async function openEyes(path, which = 'raw') {
   let r;
   try { r = await api().eyes_open(path, which); } catch (err) { r = { ok: false, why: 'Could not open the photo: ' + (err && err.message || err) }; }
   if (!rv.eyes || rv.eyes.path !== path) return;
+  $('#eyes-find').hidden = !(r.can_relink);
   if (!r.ok) return rvState(r.why);
-  Object.assign(rv.eyes, { labels: r.labels, tagNames: r.tags, strokes: r.strokes, savedN: r.strokes.length, savedNote: r.note || '', tags: new Set(r.tags_on || []) });
+  Object.assign(rv.eyes, { which: r.which, labels: r.labels, tagNames: r.tags, strokes: r.strokes, savedN: r.strokes.length, savedNote: r.note || '', tags: new Set(r.tags_on || []), loaded: true });
+  if (r.which !== which) { rv.eyes.label = r.which === 'raw' ? 'piece' : 'problem'; $('#rvp-which').textContent = path.split(/[\\/]/).pop() + (r.which === 'finished' ? ' · the finished photo' : ' · the original'); }
   $('#eyes-note').value = r.note || '';
+  const draft = eyesDraftLoad(rv.eyes);  // marks made earlier and never saved (a failed save, a closed window): not lost
+  if (draft && !r.strokes.length) { rv.eyes.strokes = draft.strokes; rv.eyes.tags = new Set(draft.tags); $('#eyes-note').value = draft.note || ''; }
   $('#eyes-reason').textContent = r.reason ? 'The tool stopped on this photo: ' + r.reason : '';
   eyesVersionShow(r.version);
   setImage(r.image); setTool('paint'); eyesDraw();
+  if (r.switched) rvState(r.switched);
+  else if (draft && !r.strokes.length && draft.strokes.length) rvState('Your unsaved marks from last time are back. Press Save feedback to keep them.');
+}
+// Marks are kept in the page as he paints, so a save that fails (or a window closed by mistake) never costs him the work.
+const eyesDraftKey = (E) => 'eyes-draft:' + E.path + ':' + E.which;
+function eyesDraftSave(E) {
+  if (!E.loaded) return;
+  try {
+    if (E.strokes.length || E.tags.size || $('#eyes-note').value.trim()) localStorage.setItem(eyesDraftKey(E), JSON.stringify({ strokes: E.strokes, tags: [...E.tags], note: $('#eyes-note').value }));
+    else localStorage.removeItem(eyesDraftKey(E));
+  } catch (err) { /* storage full or not allowed: the marks are still in the window */ }
+}
+function eyesDraftLoad(E) { try { return JSON.parse(localStorage.getItem(eyesDraftKey(E)) || 'null'); } catch (err) { return null; } }
+async function eyesFind() {
+  const E = rv.eyes; if (!E) return;
+  const r = await findOriginal(E.path, () => { const p = E.path, w = E.which; rv.open = false; rvClose(); openEyes(p, w); });
+  if (r && r.why) rvState(r.why);
 }
 function eyesVersionShow(src) {
   $('#eyes-version-img').hidden = !src; if (src) $('#eyes-version-img').src = src;
@@ -1194,6 +1273,7 @@ function eyesDraw() {
   const groups = EYES_GROUPS();
   $('#eyes-tags').replaceChildren(...groups.map(([label, ids]) => h('div', { class: 'chip-group', style: 'margin-bottom:4px' }, h('span', { style: 'width:100%' }, label),
     ids.map((id) => h('button', { class: 'tag' + (E.tags.has(id) ? ' on' : ''), onclick: () => { E.tags.has(id) ? E.tags.delete(id) : E.tags.add(id); E.warned = false; eyesDraw(); } }, E.tagNames[id] || id)))));
+  eyesDraftSave(E);
   const something = E.strokes.length || E.tags.size || $('#eyes-note').value.trim();
   $('#rvp-finish').textContent = 'Save feedback'; $('#rvp-finish').disabled = rv.busy || !$('#rvp-img').getAttribute('src') || !something;
   $('#rvp-undo').textContent = 'Undo last mark'; $('#rvp-undo').disabled = rv.busy || !E.strokes.length;
@@ -1206,6 +1286,7 @@ async function eyesSave(retry) {
     const r = await api().eyes_save(E.strokes, [...E.tags], $('#eyes-note').value.trim());
     if (!r.ok) return rvState(r.why);
     E.savedN = E.strokes.length; E.savedNote = $('#eyes-note').value.trim();
+    try { localStorage.removeItem(eyesDraftKey(E)); } catch (err) { /* nothing to remove */ }
     if (retry) { const t = await api().retry(E.path); if (t && t.ok === false) return rvState('Saved, but the photo could not be queued again.'); }
     rvClose(retry ? 'Saved: the tool is editing this photo again using your outline' : 'Saved with this photo: the tool learns from it');
   } finally { rv.busy = false; if (rv.eyes) eyesDraw(); }
@@ -1372,7 +1453,7 @@ async function rvFinish() {
       const r = await api().touchup_save();
       if (!r.ok) return rvState(r.why);
       rv.done++;
-      return rvClose(`Saved: ${plural(r.fixes, 'black', 'blacks')} removed, in every size`);
+      return rvClose(`Saved: ${plural(r.fixes, 'black', 'blacks')} removed, in every size (in ${folderName(r.where) || 'its folder'})`);
     }
     rvState('Saving every size…');
     const r = await api().touchup_finish();
@@ -1460,6 +1541,16 @@ async function sendFeedback() {
   $('#fb-text').value = ''; $('#fb-sku').value = ''; toast('Thanks, saved');
 }
 async function shareLogs() { await api().share_logs(); toast('Log file ready in Finder'); }
+async function loadVault() {
+  const v = await api().vault_info();
+  $('#vault-line').textContent = v.files ? `${plural(v.files, 'photo', 'photos')} kept, ${v.mb} MB.` : 'Nothing kept yet.';
+  $('#vault-keep').checked = v.keep;
+}
+async function vaultSet(on) { await api().vault_set(on); loadVault(); toast(on ? 'Copies are kept' : 'Copies are no longer kept'); }
+async function vaultClear() {
+  const v = await api().vault_clear(); loadVault();
+  toast(v.removed ? `Removed ${plural(v.removed, 'copy', 'copies')}` : 'Nothing to remove');
+}
 async function checkUpdate() {
   $('#update-result').textContent = 'Checking…';
   const r = await api().check_update();

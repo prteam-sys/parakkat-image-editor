@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.15.0 — marking a photo never loses your work; errors in plain words (2026-12-16)
+
+The owner: after highlighting all the areas that need correction the tool showed an error
+saying it could not read the image; check the whole tool, every workflow, the UI and how
+well it serves the user, and make it efficient. Camera RAW editing is a later update.
+
+- **The error, reproduced and removed.** Everything that came back to a photo later (the
+  marking window, review, Fix reflections, Before / After) needed the original at its first
+  path. Sanal moves, renames and deletes files; the save then failed with a
+  `FileNotFoundError` *after* he had marked, and the marks were lost. Now a copy of each
+  original the tool reads, and of each finished photo's Shopify size, is kept in the app's
+  own folder (`pipeline/vault.py`, `~/ParakkatImageEditor/.vault`; kept 120 days, waiting and
+  stopped photos never pruned; *Settings → Kept copies* shows the size and clears it). The
+  job is still keyed by the original's path. Order of lookup: the file where it was, the
+  kept copy, the copy in *Needs your eyes*. A missing picture never stops a save: the marks,
+  notes and tags (the part that cannot be remade) are always filed.
+- **Find the original…** in the marking window, the review pop-up and Before / After for a
+  photo edited before this version (no kept copy): point at the file; it must be readable and
+  the same shot as the finished photo, and a copy is kept from then on.
+- **Never a dead end.** The review pop-up offers *Find the original…* or *Move on to the
+  next* when a waiting photo cannot be opened; marks you painted survive a failed save and
+  come back when the window is reopened (kept per photo in the page); no broken-image icon.
+- **Plain words instead of "Something went wrong".** `read_image` never raises (Pillow
+  fallback, empty file handled, colour profile conversion kept); `why_unreadable` says whether
+  the file is missing, empty (still copying / iCloud / OneDrive), blocked by macOS
+  (*Privacy & Security → Files and Folders*), camera RAW, not a photo type, or damaged / cut
+  off. Page calls turn FileNotFound, permission, disk-full, database-locked and out-of-memory
+  errors into a sentence and what to do (`_plain_error`), keeping the `{"ok", "why"}` shape.
+- **Needs your eyes** shows each stopped photo for what it is: *couldn't open* (no marking,
+  *Try again* first), *the tool crashed* (short reason; the technical trace goes to the log,
+  not the card), *catalogue check*, *unsure*; *Try all again*; old traceback rows are shown as
+  one short sentence.
+- **Camera RAW** files (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and others) are counted and
+  named on the home page and left alone instead of being queued and failing; editing from
+  them is planned (`docs/camera-raw-plan.md`).
+- **UI.** *Photo bank* has its own tab; *Mark areas…* is now *Give feedback…*; the stat tiles
+  read *In the queue* / *Your own edits, skipped* ("already finished" no longer counts the
+  tool's own work); the fix toast says which folder the sizes were written to; Help explains
+  kept copies and moved originals.
+- **Fixes found on the way.** The photo-bank summary could stay stale after a change
+  (generation counter); a worker crash stored a whole traceback as the photo's reason.
+- 14 new tests (vault, moved originals, unreadable files, plain errors, camera RAW, give-up)
+  and a vault check in the selftest; 89 tests in all.
+
 ## 0.14.0 — the photo bank: learn from Sanal's own RAW, Neuroviz and final photos (2026-12-16)
 
 The owner: Sanal has a lot of RAW photos, Neuroviz output and final retouched photos;

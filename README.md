@@ -277,6 +277,22 @@ is gone instead of opening blank. The window and the job database are marked
 `_serializable = False` (`_hidden`): pywebview otherwise walks every public attribute
 of the api object for functions, and walked the window's whole native object graph.
 
+## Kept copies, finding the original, plain errors (0.15.0)
+
+The page used to need each original at its first path; Sanal moves and renames files, so
+marks, reviews, Fix reflections and Before / After failed *after* the work was done.
+`pipeline/vault.py` keeps a byte copy of every original `process_one` reads and of each
+finished photo's Shopify size (`~/ParakkatImageEditor/.vault/{originals,results}/<sha1 of the
+job path>.<ext>`; settings `vault.keep` / `vault.keep_days`, pruned at start, waiting and stopped
+photos never). The job stays keyed by the original's path; `Api._original` resolves where it was,
+then the vault, then the *Needs your eyes* copy. `learn.save_review / save_feedback /
+attach_version` take a `source` (the copy to read) and file everything under the job path, and
+never fail for a missing picture. `Api.relink_original` lets him point at the file for photos
+edited before the vault (checked: readable, and `learn.same_photo` as the finished photo).
+`queue.read_image` never raises; `why_unreadable` gives the reason; `main._guard` returns plain
+sentences. Camera RAW is counted by the scanner and not queued (`docs/camera-raw-plan.md`).
+Tests: `tests/test_vault_and_errors.py`.
+
 ## Modifying this safely
 
 - Tuning a threshold or size? Edit `config/settings.default.json` (or put

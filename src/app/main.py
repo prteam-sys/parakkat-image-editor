@@ -30,8 +30,9 @@ if not getattr(sys, "frozen", False):
 from app import __version__, feedback_log  # noqa: E402
 from app.update_checker import check_for_update  # noqa: E402
 from image_engine.naming import GUIDE_HTML  # noqa: E402
-from pipeline import held
-from pipeline.queue import add_sku, destination, process_one, read_image, run_batch, save_finished  # noqa: E402
+from pipeline import held, vault
+from pipeline.queue import (add_sku, destination, process_one, read_image, run_batch, save_finished,  # noqa: E402
+                            why_unreadable)
 from pipeline.state import JobStateDB  # noqa: E402
 from pipeline.watcher import scan_once  # noqa: E402
 
@@ -165,6 +166,27 @@ def _plain(v):
     return v
 
 
+def _plain_error(e: Exception) -> str:
+    """A failure in the words Sanal can act on. The unusual ones keep their type and text, and point at the log."""
+    import errno
+    import sqlite3
+    if isinstance(e, FileNotFoundError):
+        name = Path(e.filename).name if getattr(e, "filename", None) else "a file"
+        return (f"A file the tool needs isn't there ({name}): it was moved, renamed or deleted. "
+                "Put it back where it was, or press Find the original on the photo.")
+    if isinstance(e, PermissionError):
+        return ("The Mac isn't letting this app use that file or folder. Open System Settings, Privacy & Security, "
+                "Files and Folders (or Full Disk Access), allow Parakkat Image Editor, then try again.")
+    if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+        return "The disk is full, so nothing could be saved. Free some space and try again."
+    if isinstance(e, sqlite3.OperationalError) and "locked" in str(e).lower():
+        return "The app's list was busy for a moment. Try again."
+    if isinstance(e, MemoryError):
+        return "The Mac ran out of memory on this photo. Close other apps and try again."
+    return (f"Something went wrong ({type(e).__name__}: {e}). It is saved in the log: "
+            "press Share logs on the Feedback tab and send it.")
+
+
 def _guard(fn):
     """Every call from the page: the answer made safe to send, and a failure turned into a message the
     page shows (and a line in the log), never a call that quietly returns nothing."""
@@ -181,8 +203,7 @@ def _guard(fn):
                                        trace="".join(traceback.format_exc().splitlines(True)[-6:]))
             except Exception:  # noqa: BLE001
                 pass
-            return {"ok": False, "why": f"Something went wrong ({type(e).__name__}: {e}). It is saved in the log: "
-                                        "press Share logs on the Feedback tab and send it."}
+            return {"ok": False, "why": _plain_error(e)}
     return run
 
 
@@ -197,12 +218,31 @@ def _hidden(obj):
     return obj
 
 
+def _stopped_reason(reason: str | None) -> tuple[str | None, str | None]:
+    """(what the card says, what kind of stop it was) for a photo the tool stopped on. Rows written before 0.15.0 can hold a
+    whole traceback: that goes to the log, never onto a card."""
+    if not reason:
+        return reason, None
+    if reason.startswith(("Couldn't open this photo", "Couldn't open the image file")):
+        return (reason if reason.startswith("Couldn't open this photo") else
+                "Couldn't open this photo. The file may be empty, damaged, or not copied over completely. Try it again."), "unreadable"
+    if reason.startswith(("Traceback", "interrupted twice", "The tool crashed")):
+        return ("The tool hit an error on this photo. Try again; if it comes back, press Share logs on the Feedback tab "
+                "and send it."), "crashed"
+    if reason.startswith("The tool hit an error"):
+        return reason, "crashed"
+    if "catalogue photo" in reason:
+        return reason, "catalogue"
+    return reason, "unsure"
+
+
 class Api:
     """Exposed to the page's JS as `pywebview.api.<method>`. Paths coming
     back from the page are only ever looked up in the job database, never
     opened as given."""
 
     _bank_view_cache: tuple | None = None  # (key, report, proposals) of the photo bank, until something changes
+    _bank_gen: int = 0  # counts the changes, so a summary worked out before a change is never kept after it
 
     def __init__(self):
         self.window = None  # set by main() once the window exists
@@ -211,7 +251,7 @@ class Api:
         self._stop = threading.Event()
         self._paused = False
         self._batch_started = 0.0
-        self._last_scan = {"new": 0, "already_finished": 0, "ignored": 0, "at": 0.0}
+        self._last_scan = {"new": 0, "already_finished": 0, "ignored": 0, "camera_raw": 0, "at": 0.0}
         self._update: dict | None = None
         self._thumbs: dict = {}
         self._touch: dict | None = None  # the photo open in Fix reflections
@@ -224,6 +264,15 @@ class Api:
         self._reload()
         threading.Thread(target=self._watch_loop, daemon=True).start()
         threading.Thread(target=self._check_update_quietly, daemon=True).start()
+        threading.Thread(target=self._housekeeping, daemon=True).start()
+
+    def _housekeeping(self):
+        """Once at start: kept copies of photos finished long ago are removed (the setting vault.keep_days)."""
+        try:
+            vault.prune(self._vault_dir(), self.db.jobs(("pending", "processing", "review", "done", "exception", "failed", "handled"), 10**7),
+                        float(self.cfg.get("vault", {}).get("keep_days", 120)))
+        except Exception:  # noqa: BLE001 -- tidying up must never matter
+            pass
 
     def _reload(self):
         self.cfg = load_config()
@@ -311,11 +360,12 @@ class Api:
 
         def view(j):
             p = Path(j["path"])
+            reason, kind = _stopped_reason(j["reason"])
             folder = str(p.parent.relative_to(src)) if p.is_relative_to(src) else str(p.parent)
             result = json.loads(j["result_json"]) if j["result_json"] else {}
             exports = result.get("exports", [])
             return {"path": j["path"], "name": p.name, "folder": "" if folder == "." else folder,
-                    "status": j["status"], "reason": j["reason"], "finished_at": j["finished_at"],
+                    "status": j["status"], "reason": reason, "kind": kind, "finished_at": j["finished_at"],
                     "finished_name": Path(exports[0]).name if exports else None,
                     "to_check": result.get("reflections_to_check", 0)}
 
@@ -333,23 +383,27 @@ class Api:
             "needs_eyes": [reviewed(j) for j in self.db.jobs(("exception", "failed"), 300, newest_first=True)],
         }
 
+    def _vault_dir(self) -> Path | None:
+        return Path(self.folders["vault"]) if self.folders.get("vault") else None
+
+    def _original(self, path: str) -> Path | None:
+        """The photo's original now: where it was, else the kept copy, else its copy in Needs your eyes."""
+        return vault.find_original(self._vault_dir(), Path(path), self.folders.get("exceptions"))
+
     def _file(self, path: str, which: str) -> Path | None:
+        """The photo's original ("raw") or its finished photo, wherever it is now (None if nowhere).
+        The job is keyed by its raw path, however the file has moved since."""
         job = self.db.get(path)
         if job is None:
             return None
         if which == "raw":
-            raw = Path(path)  # the job is keyed by its raw path
-            if not raw.exists() and self.folders.get("exceptions"):  # a stopped photo keeps a copy in "Needs your eyes"
-                copy = Path(self.folders["exceptions"]) / raw.name
-                if copy.exists():
-                    return copy
-            return raw
+            return self._original(path)
         exports = json.loads(job["result_json"])["exports"] if job["result_json"] else []
-        return Path(exports[0]) if exports else None
+        return vault.find_result(self._vault_dir(), Path(path), Path(exports[0]) if exports else None)
 
     def thumb(self, path: str, which: str = "finished", size: int = 220):
         f = self._file(path, which)
-        if f is None or not f.exists():
+        if f is None:
             return None
         key = (str(f), size, f.stat().st_mtime)
         if key not in self._thumbs:
@@ -361,21 +415,38 @@ class Api:
     def compare(self, path: str):
         job = self.db.get(path)
         result = json.loads(job["result_json"]) if job and job["result_json"] else {}
-        return {"before": self.thumb(path, "raw", 900), "after": self.thumb(path, "finished", 900),
+        before, after = self.thumb(path, "raw", 900), self.thumb(path, "finished", 900)
+        return {"before": before, "after": after,
+                "before_why": None if before else "The original isn't where it was and no copy was kept (it was made before this version kept copies).",
+                "after_why": None if after else "The finished photo isn't where it was saved: it was moved, renamed or deleted.",
                 "name": Path(path).name, "finished_name": (self._file(path, "finished") or Path("")).name,
                 "fidelity": result.get("fidelity"), "to_check": result.get("reflections_to_check", 0)}
 
+    def _where_it_was(self, path: str, which: str) -> tuple[Path | None, str]:
+        """The file where Sanal would look for it (never the app's own kept copy, which is hidden away), or why not."""
+        job = self.db.get(path)
+        if job is None:
+            return None, "That photo isn't in the list any more."
+        if which == "raw":
+            f = Path(path) if Path(path).is_file() else None
+            if f is None and self.folders.get("exceptions") and (Path(self.folders["exceptions"]) / Path(path).name).is_file():
+                f = Path(self.folders["exceptions"]) / Path(path).name
+            return f, "" if f else "The original isn't where it was: it was moved, renamed or deleted."
+        exports = json.loads(job["result_json"])["exports"] if job["result_json"] else []
+        f = Path(exports[0]) if exports and Path(exports[0]).is_file() else None
+        return f, "" if f else "The finished photo isn't where it was saved: it was moved, renamed or deleted."
+
     def open_photo(self, path: str, which: str = "finished"):
-        f = self._file(path, which)
-        if f is not None and f.exists():
+        f, why = self._where_it_was(path, which)
+        if f is not None:
             _reveal(str(f))
-        return {"ok": f is not None}
+        return {"ok": f is not None, "why": why}
 
     def show_in_finder(self, path: str, which: str = "finished"):
-        f = self._file(path, which)
-        if f is not None and f.exists():
+        f, why = self._where_it_was(path, which)
+        if f is not None:
             _select_in_finder(str(f))
-        return {"ok": f is not None}
+        return {"ok": f is not None, "why": why}
 
     def retry(self, path: str):
         ok = self.db.retry(path)
@@ -385,6 +456,48 @@ class Api:
 
     def mark_handled(self, path: str):
         return {"ok": self.db.mark_handled(path)}
+
+    # --- the original, when it has moved ---
+    def relink_original(self, path: str):
+        """Sanal points at where this photo's original is now (it was moved, renamed or edited before copies were kept)."""
+        if self.db.get(path) is None:
+            return {"ok": False, "why": "That photo isn't in the list any more."}
+        picked, why = self._dialog("OPEN", file_types=("Photos (*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff)",))
+        if why:
+            return {"ok": False, "why": why}
+        return self._relink(path, Path(picked[0])) if picked else {"ok": False, "why": None}
+
+    def _relink(self, path: str, new: Path):
+        """Checks the picked file is a readable photo, and the same shot as the finished one when there is one; keeps a copy."""
+        from calibration import learn
+        img = read_image(new)
+        if img is None:
+            return {"ok": False, "why": "Couldn't open that file. " + why_unreadable(new)}
+        fin = self._file(path, "finished") if (self.db.get(path) or {}).get("status") == "done" else None
+        other = read_image(fin) if fin is not None else None
+        if other is not None and not learn.same_photo(img, other):
+            return {"ok": False, "why": "That doesn't look like the same shot as this photo's finished version. Pick the original of this one."}
+        if vault.keep_original(self._vault_dir(), Path(path), new) is None:
+            return {"ok": False, "why": "Couldn't keep a copy of that photo (is the disk full?)."}
+        self._thumbs.clear()
+        return {"ok": True}
+
+    def vault_info(self):
+        """What the app keeps of Sanal's originals and finished photos (for Settings)."""
+        u = vault.usage(self._vault_dir())
+        return {"files": u["files"], "mb": round(u["bytes"] / 1e6, 1), "keep": bool(self.cfg.get("vault", {}).get("keep", True)),
+                "days": self.cfg.get("vault", {}).get("keep_days", 120), "path": str(self._vault_dir() or "")}
+
+    def vault_set(self, keep: bool):
+        save_local({"vault": {"keep": bool(keep)}})
+        self._reload()
+        return self.vault_info()
+
+    def vault_clear(self):
+        """Removes the kept copies, except those of photos still waiting for a check or stopped (their marks need them)."""
+        live = self.db.jobs(("pending", "processing", "review", "exception", "failed"), 10**7)
+        n = vault.clear(self._vault_dir(), vault.protected(j["path"] for j in live))
+        return {**self.vault_info(), "removed": n}
 
     # --- one-click reflection fix ---
     _TOUCH_WHY = {
@@ -411,11 +524,10 @@ class Api:
         if kept:
             canvas, product, size, found = kept
         else:
-            raw = self._file(path, "raw")
-            img = read_image(raw) if raw is not None and raw.exists() else None
+            raw = self._original(path)
+            img = read_image(raw) if raw is not None else None
             if img is None:
-                return {"ok": False, "why": f"The original photo ({Path(path).name}) isn't in its folder any more, or can't be "
-                                            "read. Put it back where it was (or edit it again) and try again."}
+                return {"ok": False, "can_relink": raw is None, "why": self._original_why(path, raw)}
             from pipeline.queue import outline_of
             a = align.align_and_crop(img, self.cfg, naming.label_sku(Path(path).name, self.cfg),
                                      hint=outline_of(Path(path), img, self.cfg, self.folders))  # on his outline if he drew one
@@ -448,6 +560,17 @@ class Api:
                 "pre": [c["id"] for c in cands if c.get("pre")], "mode": state["mode"],
                 "held": job["status"] == "review", "name": Path(path).name,
                 "left": self.db.counts().get("review", 0)}
+
+    def touchup_give_up(self, path: str):
+        """A photo waiting for its check that can't be opened (its kept copy and its original are both gone): it goes to
+        Needs your eyes with the reason, so the check can go on to the next photo."""
+        job = self.db.get(path)
+        if job is None or job["status"] != "review":
+            return {"ok": False}
+        self.db.mark_exception(path, job["sku"], "Couldn't open it for the check. " + self._original_why(path, self._original(path)))
+        if self._held_dir():
+            held.forget(self._held_dir(), Path(path))
+        return {"ok": True}
 
     def _held_dir(self) -> Path | None:
         return Path(self.folders["held"]) if self.folders.get("held") else None
@@ -646,12 +769,13 @@ class Api:
         t = self._touch
         if t is None or len(t["stack"]) < 2:
             return {"ok": False, "why": "Nothing fixed yet."}
-        save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
+        written = save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
+        self.db.update_result(t["path"], exports=[str(p) for p in written])  # where they are now, for the photo's view
         self._log_touch()
         self._thumbs.clear()
         t["logged"] = True
         self.touchup_close()
-        return {"ok": True, "fixes": sum(t["batch"])}
+        return {"ok": True, "fixes": sum(t["batch"]), "where": str(written[0].parent) if written else ""}
 
     def _log_touch(self, saved: bool = True):
         """What the tool outlined and what Sanal did with it, for the learning tab."""
@@ -714,22 +838,31 @@ class Api:
         return {"ok": True}
 
     # --- reviews and learning ---
+    def _original_why(self, path: str, found: Path | None) -> str:
+        """Why the original of this photo can't be used, and what to do (the kept copy is looked for first)."""
+        name = Path(path).name
+        if found is None:
+            return (f"The original ({name}) isn't where it was, and no copy of it was kept (it was edited before this version "
+                    "kept copies). Press Find the original and pick the file, or put it back where it was.")
+        return why_unreadable(found)
+
     def _review_pair(self, path: str) -> tuple[Path, Path | None] | None:
-        """(raw, the tool's finished photo or None) for a photo that is finished, or one the tool stopped on."""
+        """(the photo's key, the tool's finished photo if it can still be found) for a photo that is finished, or one
+        the tool stopped on. The key is always the original's path, wherever the file is now: reviews are filed under it."""
         job = self.db.get(path)
         if job is None:
             return None
         if job["status"] == "done":
             return self._finished_pair(path)
         if job["status"] in ("exception", "failed"):
-            raw = self._file(path, "raw")
-            return (raw, None) if raw is not None and raw.exists() else None
+            return Path(path), None
         return None
 
-    def _finished_pair(self, path: str) -> tuple[Path, Path] | None:
+    def _finished_pair(self, path: str) -> tuple[Path, Path | None] | None:
         job = self.db.get(path)
-        fin = self._file(path, "finished") if job is not None and job["status"] == "done" else None
-        return (Path(path), fin) if fin is not None and fin.exists() else None
+        if job is None or job["status"] != "done":
+            return None
+        return Path(path), self._file(path, "finished")
 
     def _version_thumb(self, path: str) -> str | None:
         from calibration import learn
@@ -738,17 +871,22 @@ class Api:
 
     # --- pointing at parts of a photo: Needs your eyes (the raw) or a finished photo (the result) ---
     def eyes_open(self, path: str, which: str = "raw"):
-        """The photo to paint marks on, padded to a square so the window's zoom and brush work as on the reflections."""
+        """The photo to paint marks on, padded to a square so the window's zoom and brush work as on the reflections.
+        A finished photo that has been moved away is marked on its original instead (and the page is told)."""
         import cv2
         from calibration import learn
         job = self.db.get(path)
         if job is None:
             return {"ok": False, "why": "That photo isn't in the list any more."}
         which = "finished" if which == "finished" and job["status"] == "done" else "raw"
-        f = self._file(path, which)
-        img = read_image(f) if f is not None and f.exists() else None
+        f, switched = self._file(path, which), ""
+        img = read_image(f) if f is not None else None
+        if img is None and which == "finished":
+            which, switched = "raw", "The finished photo isn't where it was saved, so you are marking the original."
+            f = self._file(path, "raw")
+            img = read_image(f) if f is not None else None
         if img is None:
-            return {"ok": False, "why": f"Couldn't open the photo ({Path(path).name}): it may have been moved. Put it back and try again."}
+            return {"ok": False, "can_relink": f is None, "why": self._original_why(path, f)}
         if max(img.shape[:2]) > 3200:
             k = 3200 / max(img.shape[:2])
             img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
@@ -763,7 +901,8 @@ class Api:
         strokes = [{"label": g["label"], "r": g["r"] * k, "pts": [[box[0] + x * k, box[1] + y * h / side] for x, y in g["pts"]]}
                    for g in r.get("regions", []) if r.get("regions_on", "raw") == which]
         return {"ok": True, "image": _jpeg_url(sq, 1000), "box": box, "which": which, "name": Path(path).name,
-                "reason": job["reason"], "strokes": strokes, "tags": learn.TAGS, "labels": learn.REGION_LABELS,
+                "reason": _stopped_reason(job["reason"])[0] if job["status"] != "done" else None, "switched": switched,
+                "strokes": strokes, "tags": learn.TAGS, "labels": learn.REGION_LABELS,
                 "tags_on": r.get("tags", []), "note": r.get("note", ""),
                 "version": self._version_thumb(path) if r.get("sanal") else None}
 
@@ -794,7 +933,8 @@ class Api:
         job = self.db.get(e["path"])
         try:
             r = learn.save_feedback(Path(self.folders["reviews"]), *pair, self.cfg, tags=tags or [], note=note or "",
-                                    regions=regions, on=e["which"], reason=(job or {}).get("reason") or "", app_version=__version__)
+                                    regions=regions, on=e["which"], reason=_stopped_reason((job or {}).get("reason"))[0] or "",
+                                    app_version=__version__, source=self._original(e["path"]))
         except ValueError as err:
             return {"ok": False, "why": str(err)}
         self._logged(e["path"], r)
@@ -818,7 +958,7 @@ class Api:
             return {"ok": False, "why": "This photo isn't finished yet."}
         try:
             r = learn.save_review(Path(self.folders["reviews"]), *pair, self.cfg, verdict=verdict, tags=tags or [],
-                                  note=note or "", app_version=__version__)
+                                  note=note or "", app_version=__version__, source=self._original(path))
         except ValueError as e:
             return {"ok": False, "why": str(e)}
         return {"ok": True, "review": self._logged(path, r)}
@@ -840,7 +980,7 @@ class Api:
         lib = tuple(Path(self.folders[k]) for k in ("library_raw", "library_final") if self.folders.get(k))
         try:
             r = learn.attach_version(Path(self.folders["reviews"]), *pair, version, self.cfg, __version__,
-                                     library=lib if len(lib) == 2 else None)
+                                     library=lib if len(lib) == 2 else None, source=self._original(path))
         except ValueError as e:
             return {"ok": False, "why": str(e)}
         return {"ok": True, "review": self._logged(path, r), "version": self._version_thumb(path)}
@@ -882,7 +1022,7 @@ class Api:
             fh.write(json.dumps({"type": "apply", "ts": time.time(), "id": p["id"], "what": p["what"], "path": p["path"],
                                  "value": p["value"], "had": had, "before": old}) + "\n")
         self.cfg = load_config()
-        self._bank_view_cache = None
+        self._bank_invalidate()
         return {"ok": True, "summary": self.learning_summary()}
 
     def learning_undo(self):
@@ -894,7 +1034,7 @@ class Api:
         with f.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps({"type": "undo", "ts": time.time(), "of": last["ts"]}) + "\n")
         self.cfg = load_config()
-        self._bank_view_cache = None
+        self._bank_invalidate()
         return {"ok": True, "undone": last["what"], "summary": self.learning_summary()}
 
     def share_reviews(self):
@@ -927,15 +1067,22 @@ class Api:
             return None, []
         key = (self._input_set(), databank._stamp(self.cfg))
         if self._bank_view_cache is None or self._bank_view_cache[0] != key:
-            self._bank_view_cache = (key, databank.report(self._bank_db(), self.cfg, key[0]),
-                                     databank.propose(self._bank_db(), self.cfg, key[0]))
+            gen = self._bank_gen
+            got = (key, databank.report(self._bank_db(), self.cfg, key[0]), databank.propose(self._bank_db(), self.cfg, key[0]))
+            if gen != self._bank_gen:  # a scan or a study finished while this was worked out: it is already out of date
+                return got[1], got[2]
+            self._bank_view_cache = got
         return self._bank_view_cache[1], self._bank_view_cache[2]
+
+    def _bank_invalidate(self):
+        self._bank_gen += 1
+        self._bank_view_cache = None
 
     def _bank_run(self, phase: str, work) -> bool:
         """One background job at a time; `work(progress)` reports (done, total); a failure is shown, logged, never lost."""
         import traceback
         with self._lock:
-            if self._bank_thread is not None and self._bank_thread.is_alive():
+            if self._bank_state["running"]:  # the flag, not the thread: the thread is still alive a moment after it reports done
                 return False
             self._bank_stop = threading.Event()
             self._bank_state = {"running": True, "phase": phase, "done": 0, "total": 0, "error": ""}
@@ -951,7 +1098,7 @@ class Api:
                 feedback_log.log_error(Path(self.folders["logs"]), where="photo bank: " + phase, error=repr(e),
                                        trace="".join(traceback.format_exc().splitlines(True)[-6:]))
             finally:
-                self._bank_view_cache = None
+                self._bank_invalidate()
                 self._bank_state["running"] = False
         self._bank_thread = threading.Thread(target=run, daemon=True)
         self._bank_thread.start()
@@ -1009,7 +1156,7 @@ class Api:
         if which in ("raw", "neuroviz"):
             save_local({"databank": {"input_set": which}})
             self._reload()
-            self._bank_view_cache = None
+            self._bank_invalidate()
         return self.bank_get()
 
     def bank_study(self):
@@ -1313,11 +1460,14 @@ def selftest() -> int:
     cov = databank.scan(bank / "bank.sqlite3", databank.load_sources(bank), cfg)
     banked = (cov["all_three"] == 0 and cov["with_final"] == 1 and databank.study(bank / "bank.sqlite3", cfg, "raw", 1)["measured"] == 1
               and databank.report(bank / "bank.sqlite3", cfg, "raw")["tool"]["n"] == 1)
-    ok = (fixed and learned and reviewed and marked and held and banked and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
+    # 0.15.0: a copy of the original is kept in the app's own folder, so marks and reviews survive the file being moved.
+    kept = vault._find(Path(folders["vault"]), "originals", raws[0])  # the copy itself: find_original would return the file where it is
+    vaulted = kept is not None and kept.stat().st_size == raws[0].stat().st_size and vault.usage(Path(folders["vault"]))["files"] >= 2
+    ok = (fixed and learned and reviewed and marked and held and banked and vaulted and labelled and first["new"] == 2 and counts == {"done": 2} and len(exports) == 2 * len(cfg["export_sizes"])
           and "IMG_0001 edited.webp" in exports and "SELF-1.5_1.webp" in exports
-          and again == {"new": 0, "already_finished": 2, "ignored": 2} and UI_INDEX.exists())
+          and again == {"new": 0, "already_finished": 0, "ignored": 2, "camera_raw": 0} and UI_INDEX.exists())
     print(f"SELFTEST {'OK' if ok else 'FAILED'} v{__version__} counts={counts} exports={exports} "
-          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} learned={bool(learned)} reviews={reviewed} marks={marked} held={held} bank={banked} sku={labelled} config={CONFIG_DEFAULT}")
+          f"rescan={again} ui={UI_INDEX.exists()} touchup={fixed} learned={bool(learned)} reviews={reviewed} marks={marked} held={held} bank={banked} vault={vaulted} sku={labelled} config={CONFIG_DEFAULT}")
     if not ok:
         print(json.dumps(feedback_log.read_recent(Path(folders["logs"])), indent=1))
     return 0 if ok else 1

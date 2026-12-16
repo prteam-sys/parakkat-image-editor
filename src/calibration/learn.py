@@ -39,7 +39,7 @@ import numpy as np
 
 from image_engine import align, naming
 from . import reflection_model
-from pipeline.queue import read_image
+from pipeline.queue import read_image, why_unreadable
 
 TAGS = {  # id: the words on the button
     "too_big": "Too big", "too_small": "Too small", "too_high": "Too high", "too_low": "Too low",
@@ -130,19 +130,30 @@ def _write(d: Path, review: dict) -> None:
     tmp.replace(d / "review.json")
 
 
-def _start(root: Path, raw: Path, finished: Path | None, cfg: dict, app_version: str) -> tuple[Path, dict]:
+def _start(root: Path, raw: Path, finished: Path | None, cfg: dict, app_version: str,
+           source: Path | None = None) -> tuple[Path, dict]:
     """The review's folder, holding the raw and the tool's photo as seen now (none when the tool
-    stopped on this photo: then there is no tool photo, and nothing of the tool's to measure)."""
+    stopped on this photo: then there is no tool photo, and nothing of the tool's to measure).
+    The review is filed under `raw` (the photo's path, however the file has moved since); the picture itself is
+    copied from `source` (the vault's or Needs-your-eyes copy when the original is gone). A missing picture never
+    stops the review being saved: what he marked and said is the part that cannot be made again."""
     d = review_dir(root, raw)
     d.mkdir(parents=True, exist_ok=True)
     review = load(root, raw) or {"raw": str(raw), "name": raw.name, "verdict": None, "tags": [], "note": "", "sanal": None}
-    if not any(d.glob("raw.*")):
-        shutil.copy2(raw, d / f"raw{raw.suffix.lower()}")
+    src = Path(source) if source else raw
+    if not any(d.glob("raw.*")) and src.is_file():
+        try:
+            shutil.copy2(src, d / f"raw{src.suffix.lower()}")
+        except OSError:
+            pass
     sku = naming.label_sku(raw.name, cfg)
     review.update({"sku": sku, "kind": align.kind_of(cfg, sku) or "other", "app_version": app_version, "ts": time.time()})
-    if finished is None:
+    if finished is None or not Path(finished).is_file():
         return d, review
-    shutil.copy2(finished, d / f"tool{finished.suffix.lower()}")
+    try:
+        shutil.copy2(finished, d / f"tool{Path(finished).suffix.lower()}")
+    except OSError:
+        return d, review
     tool = read_image(finished)
     fr = framing_of(tool, cfg) if tool is not None else None
     # ponytail: lift as set now, not when the photo was made; differs only if changed in between
@@ -151,27 +162,31 @@ def _start(root: Path, raw: Path, finished: Path | None, cfg: dict, app_version:
     return d, review
 
 
-def save_review(root: Path, raw: Path, finished: Path, cfg: dict, *, verdict: str, tags: list, note: str,
-                app_version: str) -> dict:
+def save_review(root: Path, raw: Path, finished: Path | None, cfg: dict, *, verdict: str, tags: list, note: str,
+                app_version: str, source: Path | None = None) -> dict:
     if verdict not in ("good", "needs_work"):
         raise ValueError("Unknown verdict.")
     tags = [t for t in tags if t in TAGS] if verdict == "needs_work" else []
-    d, review = _start(root, raw, finished, cfg, app_version)
+    d, review = _start(root, raw, finished, cfg, app_version, source)
     review.update({"verdict": verdict, "tags": tags, "note": (note or "").strip()})
     _write(d, review)
     return review
 
 
 def attach_version(root: Path, raw: Path, finished: Path | None, version: Path, cfg: dict, app_version: str,
-                   library: tuple[Path, Path] | None = None) -> dict:
+                   library: tuple[Path, Path] | None = None, source: Path | None = None) -> dict:
     """Sanal's own retouch of this photo: kept beside the tool's (if it made one), measured, and the raw
     and his version also go into the raw/final library the calibration reads (`library` = its two folders)."""
-    mine, raw_img = read_image(version), read_image(raw)
+    src = Path(source) if source else raw
+    mine, raw_img = read_image(version), read_image(src)
     if mine is None:
-        raise ValueError("Couldn't open that photo.")
-    if raw_img is None or not same_photo(raw_img, mine):
+        raise ValueError("Couldn't open that photo. " + why_unreadable(version))
+    if raw_img is None:
+        raise ValueError("The original of this photo can't be read, so your version can't be checked against it. "
+                         + why_unreadable(src))
+    if not same_photo(raw_img, mine):
         raise ValueError("That photo doesn't match this one. Pick your version of the same shot.")
-    d, review = _start(root, raw, finished, cfg, app_version)
+    d, review = _start(root, raw, finished, cfg, app_version, source)
     for old in d.glob("sanal.*"):
         old.unlink()
     shutil.copy2(version, d / f"sanal{version.suffix.lower()}")
@@ -181,7 +196,7 @@ def attach_version(root: Path, raw: Path, finished: Path | None, version: Path, 
     _write(d, review)
     if library:
         tag = hashlib.sha1(str(raw).encode("utf-8")).hexdigest()[:8]
-        for folder, src, name in ((library[0], raw, f"{raw.stem} {tag}{raw.suffix.lower()}"),
+        for folder, src, name in ((library[0], src, f"{raw.stem} {tag}{raw.suffix.lower()}"),
                                   (library[1], version, f"{raw.stem} {tag}{version.suffix.lower()}")):
             try:
                 folder.mkdir(parents=True, exist_ok=True)
@@ -236,14 +251,15 @@ def render_highlights(img: np.ndarray, regions: list[dict]) -> np.ndarray:
 
 
 def save_feedback(root: Path, raw: Path, finished: Path | None, cfg: dict, *, tags: list, note: str, regions,
-                  on: str, reason: str, app_version: str) -> dict:
+                  on: str, reason: str, app_version: str, source: Path | None = None) -> dict:
     """What he said about a photo the tool stopped on (or any finished one): the marks he painted on it
     (`on` = "raw" or "finished", the picture they were painted on), what is wrong, and a note."""
-    d, review = _start(root, raw, finished, cfg, app_version)
+    d, review = _start(root, raw, finished, cfg, app_version, source)
     regions = clean_regions(regions)
     review.update({"verdict": "needs_work", "tags": [t for t in tags if t in TAGS], "note": (note or "").strip(),
                    "regions": regions, "regions_on": on if on in ("raw", "finished") else "raw", "stopped": reason or None})
-    base = read_image(next(d.glob("tool.*"), None) if on == "finished" and finished is not None else next(d.glob("raw.*")))
+    held_pic = next(d.glob("tool.*" if on == "finished" else "raw.*"), None)
+    base = read_image(held_pic) if held_pic is not None else None  # no picture kept (moved away): the marks are still saved
     if base is not None:
         small = base if max(base.shape[:2]) <= 1600 else cv2.resize(
             base, None, fx=1600 / max(base.shape[:2]), fy=1600 / max(base.shape[:2]), interpolation=cv2.INTER_AREA)

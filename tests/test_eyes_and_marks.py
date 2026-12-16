@@ -81,7 +81,8 @@ def test_a_photo_whose_original_is_gone_says_so_and_never_opens_blank(tmp_path):
     api.db.enqueue_if_new(str(raw))
     api.db.mark_done(str(raw), "PSR306W-12-021", json.dumps({"exports": [], "reflections_to_check": 1}))
     out = api.touchup_open(str(raw))
-    assert out["ok"] is False and "original photo" in out["why"] and "RAW PSR306W-12-021_1.png" in out["why"]
+    assert out["ok"] is False and "original" in out["why"] and "RAW PSR306W-12-021_1.png" in out["why"]
+    assert out["can_relink"] is True, "the page offers Find the original"
     assert api.touchup_open(str(tmp_path / "unknown.png"))["ok"] is False
 
 

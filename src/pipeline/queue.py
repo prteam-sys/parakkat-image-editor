@@ -34,7 +34,7 @@ from PIL import Image, ImageCms
 from app import feedback_log
 from image_engine import align, retouch, export, fidelity, naming, touchup
 from calibration import reflection_model
-from pipeline import held
+from pipeline import held, vault
 from pipeline.state import JobStateDB
 
 
@@ -51,24 +51,64 @@ def read_image(path: Path):
     OpenCV ignores colour profiles, so a photo tagged with one (an iPhone or
     Mac photo is usually Display P3) is converted to sRGB here; otherwise its
     colours would come out duller than shot. Untagged photos (all Neuroviz
-    raws so far) are taken as sRGB, as browsers do."""
+    raws so far) are taken as sRGB, as browsers do.
+    Never raises: a missing, empty, cut-off or unreadable file gives None (why_unreadable says which)."""
     try:
         data = np.fromfile(str(path), dtype=np.uint8)
-    except OSError:
+    except (OSError, ValueError):
         return None
-    bgr = cv2.imdecode(data, cv2.IMREAD_COLOR)
-    if bgr is None:
+    if data.size == 0:  # cv2.imdecode raises on an empty buffer instead of returning None
         return None
+    try:
+        bgr = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    except cv2.error:
+        bgr = None
+    if bgr is None:  # a type OpenCV's decoder refuses but Pillow reads (CMYK jpeg, odd tiff)
+        try:
+            bgr = np.ascontiguousarray(np.asarray(Image.open(io.BytesIO(data.tobytes())).convert("RGB"))[..., ::-1])
+        except Exception:  # noqa: BLE001 -- cut off, damaged or not a picture
+            return None
     try:
         icc = Image.open(io.BytesIO(data.tobytes())).info.get("icc_profile")
     except Exception:  # a format Pillow can't read: no profile to honour
         icc = None
     if not icc:
         return bgr
-    rgb = ImageCms.profileToProfile(Image.fromarray(np.ascontiguousarray(bgr[..., ::-1])),
-                                    ImageCms.ImageCmsProfile(io.BytesIO(icc)), ImageCms.createProfile("sRGB"),
-                                    renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC)
+    try:
+        rgb = ImageCms.profileToProfile(Image.fromarray(np.ascontiguousarray(bgr[..., ::-1])),
+                                        ImageCms.ImageCmsProfile(io.BytesIO(icc)), ImageCms.createProfile("sRGB"),
+                                        renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC)
+    except Exception:  # noqa: BLE001 -- a damaged profile: the pixels are still good, taken as sRGB
+        return bgr
     return np.ascontiguousarray(np.asarray(rgb)[..., ::-1])
+
+
+def why_unreadable(path: Path | str) -> str:
+    """In plain words, why this file could not be read as a photo and what to do about it."""
+    p = Path(path)
+    try:
+        if not p.exists():
+            return f"The file isn't there any more ({p.name}): it was moved, renamed or deleted."
+        if p.is_dir():
+            return f"{p.name} is a folder, not a photo."
+        size = p.stat().st_size
+        open(p, "rb").close()
+    except PermissionError:
+        return ("The Mac isn't letting this app read it. Open System Settings, Privacy & Security, Files and Folders "
+                "(or Full Disk Access), allow Parakkat Image Editor, then try again.")
+    except OSError as e:
+        return f"The file can't be opened right now ({e.strerror or type(e).__name__}). If it's on a drive or in the cloud, make sure it's connected and downloaded."
+    if size == 0:
+        return ("The file is empty (0 KB). It may still be copying, or it's an iCloud / OneDrive file that isn't "
+                "downloaded to this Mac yet. Wait for it, or download it in Finder, then Try again.")
+    ext = p.suffix.lower()
+    if ext in naming.CAMERA_RAW_EXTENSIONS:
+        return (f"This is a camera RAW file ({ext}). Editing straight from camera RAW comes in a later update; "
+                "for now export it as a JPEG, PNG, TIFF or WebP.")
+    if ext not in naming.IMAGE_EXTENSIONS:
+        return f"{ext or 'This'} isn't a photo type the tool reads (JPEG, PNG, TIFF and WebP are)."
+    return ("The file is damaged or cut off (it may not have finished copying), or it isn't really a photo. "
+            "Copy it again from the original, then Try again.")
 
 
 def find_master(masters_dir: Path, sku: str, seq: str = "01") -> Path | None:
@@ -137,7 +177,9 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
 
     bgr = read_image(path)
     if bgr is None:
-        return {"status": "exception", "sku": sku, "reason": "Couldn't open the image file"}
+        return {"status": "exception", "sku": sku, "reason": "Couldn't open this photo. " + why_unreadable(path)}
+    if cfg.get("vault", {}).get("keep", True):  # so feedback and fixes still work if the file is moved later
+        vault.keep_original(folders.get("vault") and Path(folders["vault"]).expanduser(), path)
 
     hint = outline_of(path, bgr, cfg, folders)
     align_result, retouch_result, why = edit_photo(bgr, path.name, cfg, hint)
@@ -214,7 +256,10 @@ def save_finished(canvas: np.ndarray, path: Path, cfg: dict, folders: dict) -> l
     """Writes every export size of a finished canvas for the raw at `path`
     (also used by the reflection touch-up). The SKU is not part of it: it is
     added afterwards, when wanted (add_sku)."""
-    return export.export_all(canvas, naming.output_stem(path.name, cfg), destination(path, cfg, folders), cfg)
+    written = export.export_all(canvas, naming.output_stem(path.name, cfg), destination(path, cfg, folders), cfg)
+    if written and cfg.get("vault", {}).get("keep", True) and folders.get("vault"):
+        vault.keep_result(Path(folders["vault"]).expanduser(), path, written[0])
+    return written
 
 
 def add_sku(path: Path, exports: list[str], cfg: dict, folders: dict) -> list[Path] | str:
@@ -265,9 +310,13 @@ def _worker_loop(db_path: Path, cfg: dict, folders: dict, stop: threading.Event 
             else:
                 db.mark_exception(job.path, result.get("sku"), result["reason"])
                 _route_to_exceptions(path, result.get("sku"), result["reason"], folders)
-        except Exception:  # noqa: BLE001 -- a worker crash must not take the batch down
-            db.mark_failed(job.path, traceback.format_exc(limit=5))
-            _route_to_exceptions(path, None, "The tool crashed on this photo (details in Share logs)", folders)
+        except Exception as e:  # noqa: BLE001 -- a worker crash must not take the batch down
+            short = f"The tool hit an error on this photo ({type(e).__name__}). Try again; if it comes back, press Share logs on the Feedback tab and send it."
+            db.mark_failed(job.path, short)
+            if folders.get("logs"):
+                feedback_log.log_error(Path(folders["logs"]).expanduser(), where=f"editing {path.name}", error=repr(e),
+                                       trace="".join(traceback.format_exc().splitlines(True)[-8:]))
+            _route_to_exceptions(path, None, short, folders)
 
 
 def run_batch(db_path: Path, cfg: dict, folders: dict, on_progress: Callable[[dict], None] | None = None,

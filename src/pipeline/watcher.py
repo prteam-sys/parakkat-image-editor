@@ -20,7 +20,7 @@ import re
 import time
 from pathlib import Path
 
-from image_engine.naming import EDITED_SUFFIX, IMAGE_EXTENSIONS, output_stem
+from image_engine.naming import CAMERA_RAW_EXTENSIONS, EDITED_SUFFIX, IMAGE_EXTENSIONS, output_stem
 from pipeline.queue import finished_photo
 from pipeline.state import JobStateDB
 
@@ -29,9 +29,10 @@ def _natural(p: Path):
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(p).lower())]
 
 
-def _images(source_dir: Path, cfg: dict, folders: dict) -> list[Path]:
+def _images(source_dir: Path, cfg: dict, folders: dict, camera_raw: list | None = None) -> list[Path]:
     """Every image under source_dir, minus Finder/zip leftovers and the
-    tool's own output folders (Meta/, Instagram/, With SKU/, or the separate folder)."""
+    tool's own output folders (Meta/, Instagram/, With SKU/, or the separate folder).
+    Camera RAW files are not images the tool edits yet: they are collected in `camera_raw` (if given) so they can be shown."""
     ours = {s["folder"].lower() for s in cfg["export_sizes"].values() if s["folder"]} | {cfg["sku_label"]["folder"].lower()}
     out_root = Path(folders["output_root"]).expanduser() if cfg["output_location"] == "separate_folder" else None
     found = []
@@ -43,18 +44,23 @@ def _images(source_dir: Path, cfg: dict, folders: dict) -> list[Path]:
             continue
         if p.suffix.lower() in IMAGE_EXTENSIONS and p.is_file():
             found.append(p)
+        elif camera_raw is not None and p.suffix.lower() in CAMERA_RAW_EXTENSIONS and p.is_file():
+            camera_raw.append(p)
     return sorted(found, key=_natural)
 
 
 def scan_once(source_dir: Path, db: JobStateDB, cfg: dict, folders: dict, settle_sec: float = 5.0) -> dict:
     """Returns {"new": queued now, "already_finished": originals whose
     finished photo is already there (usually Sanal's own edit), "ignored":
-    the finished photos themselves}. A file touched in the last `settle_sec`
+    the finished photos themselves, "camera_raw": camera RAW files seen and left alone (a later update edits them)}.
+    A photo this tool finished itself is not counted as "already finished": that is for Sanal's own edits. A file touched in the last `settle_sec`
     seconds is left for the next scan: it may still be copying in."""
-    out = {"new": 0, "already_finished": 0, "ignored": 0}
+    out = {"new": 0, "already_finished": 0, "ignored": 0, "camera_raw": 0}
     if not source_dir.is_dir():
         return out
-    images = _images(source_dir, cfg, folders)
+    cam: list[Path] = []
+    images = _images(source_dir, cfg, folders, cam)
+    out["camera_raw"] = len(cam)
     finished_names = {(p.parent, output_stem(p.name, cfg).lower()) for p in images}
     now = time.time()
     for p in images:
@@ -63,7 +69,9 @@ def scan_once(source_dir: Path, db: JobStateDB, cfg: dict, folders: dict, settle
             out["ignored"] += 1
             continue
         if finished_photo(p, cfg, folders) is not None:
-            out["already_finished"] += 1
+            job = db.get(str(p))
+            if job is None or job["status"] not in ("done", "review"):  # not this tool's own work: his edit
+                out["already_finished"] += 1
             continue
         st = p.stat()
         if now - max(st.st_mtime, st.st_ctime) < settle_sec:

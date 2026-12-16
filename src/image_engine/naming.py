@@ -32,6 +32,10 @@ from typing import Optional
 # Neuroviz delivers .webp; a list without it silently skipped every raw.
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
 
+# Camera RAW files: found and counted, never edited yet (editing straight from camera RAW is a later update).
+CAMERA_RAW_EXTENSIONS = {".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".dng", ".orf", ".rw2",
+                         ".raf", ".pef", ".srw", ".3fr", ".erf", ".kdc", ".mrw", ".x3f", ".iiq", ".rwl"}
+
 SKU_REGEX = r"[A-Za-z0-9][A-Za-z0-9.\-]{1,39}"
 
 
@@ -241,6 +245,18 @@ catalogue photo of the same shot.</p>
 <p>A finished photo is recognised by sitting next to its original. One on its
 own (its original renamed or moved away) is edited like any other photo and
 saved with <code>edited</code> added; delete that copy if you don't need it.</p>
+
+<h3>If you move or rename an original</h3>
+<p>The tool keeps a private copy of every original it edits, and of each finished photo, inside its
+own folder (<i>Settings &rarr; Kept copies</i>, kept 120 days, removable there). So marking
+areas, feedback, <i>Fix reflections</i> and the Before / After view keep working after you move,
+rename or delete the original. A photo edited before this was added has no copy: if the tool
+says it can't find the original, press <i>Find the original&hellip;</i> and pick the file; the
+tool checks it is the same shot.</p>
+<p>A photo the tool says it <b>couldn't open</b> is usually empty (still copying, or an
+iCloud / OneDrive file not downloaded yet), damaged, or not a photo; the message says which.
+Camera RAW files (CR2, NEF, ARW, DNG &hellip;) are counted and left alone: editing straight
+from camera RAW comes in a later update, so for now export them as JPEG, PNG, TIFF or WebP.</p>
 
 <h3>To have a photo redone</h3>
 <p>Delete its finished photo (e.g. <code>PGB21-26-091_1.webp</code>). The tool

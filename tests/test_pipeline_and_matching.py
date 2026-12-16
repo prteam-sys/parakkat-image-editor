@@ -53,7 +53,7 @@ def test_scanner_takes_every_photo_in_folder_order_and_skips_finished_ones(tmp_p
     db = JobStateDB(tmp_path / "jobs.sqlite3")
 
     r = scan_once(incoming, db, CFG, _folders(tmp_path, incoming), settle_sec=0)
-    assert r == {"new": 3, "already_finished": 1, "ignored": 1}
+    assert r == {"new": 3, "already_finished": 1, "ignored": 1, "camera_raw": 0}
     assert [Path(j["path"]).relative_to(incoming).as_posix() for j in db.jobs(("pending",))] == [
         "Shoot 1/IMG_1234.jpg", "Shoot 2/RAW A-1_9.jpg", "Shoot 2/RAW A-1_10.jpg"]
     assert scan_once(incoming, db, CFG, _folders(tmp_path, incoming), settle_sec=0)["new"] == 0
@@ -80,7 +80,8 @@ def test_any_name_is_edited_and_saved_next_to_the_original(tmp_path):
         for spec in CFG["export_sizes"].values():
             assert (shoot / spec["folder"] / f"{stem}.{spec['format']}").exists(), (stem, spec["folder"])
 
-    assert scan_once(incoming, db, CFG, folders, settle_sec=0) == {"new": 0, "already_finished": 2, "ignored": 2}
+    # the tool's own finished photos are not "already finished" (that count is for his own edits), and are never queued again
+    assert scan_once(incoming, db, CFG, folders, settle_sec=0) == {"new": 0, "already_finished": 0, "ignored": 2, "camera_raw": 0}
     (shoot / f"IMG_1234 edited.{CFG['export_sizes']['shopify']['format']}").unlink()
     assert scan_once(incoming, db, CFG, folders, settle_sec=0)["new"] == 1
 
@@ -97,7 +98,21 @@ def test_separate_folder_copies_the_subfolders(tmp_path):
     assert run_batch(Path(folders["job_state_db"]), cfg, folders) == {"done": 1}
     assert (tmp_path / "output" / "Shoot 1" / f"PCH59_1.{cfg['export_sizes']['shopify']['format']}").exists()
     assert sorted(p.name for p in (incoming / "Shoot 1").iterdir()) == ["RAW PCH59_1.jpg"]
-    assert scan_once(incoming, db, cfg, folders, settle_sec=0)["already_finished"] == 1
+    again = scan_once(incoming, db, cfg, folders, settle_sec=0)
+    assert again["new"] == 0 and again["already_finished"] == 0, "the tool's own result is not counted as already finished"
+
+
+def test_camera_raw_files_are_counted_and_left_alone(tmp_path):
+    """0.15.0: a folder with camera RAW files says so (they are not edited yet) instead of silently skipping them."""
+    incoming = tmp_path / "Photos"
+    (incoming / "Shoot 1").mkdir(parents=True)
+    for n in ("IMG_0001.CR2", "IMG_0002.NEF", "DSC_0003.dng"):
+        (incoming / "Shoot 1" / n).write_bytes(b"raw")
+    (incoming / "Shoot 1" / "RAW A-1_1.jpg").write_bytes(b"x")
+    db = JobStateDB(tmp_path / "jobs.sqlite3")
+    r = scan_once(incoming, db, CFG, _folders(tmp_path, incoming), settle_sec=0)
+    assert r["camera_raw"] == 3 and r["new"] == 1
+    assert [Path(j["path"]).name for j in db.jobs(("pending",))] == ["RAW A-1_1.jpg"], "camera RAW is never queued"
 
 
 def test_old_naming_exceptions_are_cleared_on_upgrade(tmp_path):
@@ -264,8 +279,10 @@ def test_fix_reflections_rewrites_every_size_and_logs_the_click(tmp_path):
     assert api.touchup_click(fx, fy)["marks"] == [], "fixed: its outline goes"
     assert len(api.touchup_undo()["marks"]) == 1, "undone: back again"
     assert api.touchup_click(fx, fy)["fixes"] == 1
-    assert api.touchup_save() == {"ok": True, "fixes": 1}
-    assert _DB.checked == [(str(raw), {"reflections_to_check": 0})], "the photo's flag goes"
+    saved = api.touchup_save()
+    assert saved["ok"] is True and saved["fixes"] == 1 and saved["where"], "saved, and says where"
+    assert [f for _, f in _DB.checked if "reflections_to_check" in f] == [{"reflections_to_check": 0}], "the photo's flag goes"
+    assert any("exports" in f for _, f in _DB.checked), "and the photo's record says where its sizes now are"
 
     after = cv2.imread(str(shop))
     cx, cy = round(np.median(xs) * after.shape[1] / canvas.shape[1]), round(np.median(ys) * after.shape[0] / canvas.shape[0])
