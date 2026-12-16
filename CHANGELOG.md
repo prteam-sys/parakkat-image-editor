@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.16.1 — minute black reflections can be picked (2026-12-16)
+
+The owner: minute and really small reflections are not getting selected; test and debug the
+whole app.
+
+- **Cause (measured, not guessed).** The finder, tap and loop code and their settings are
+  unchanged since 0.11.0, so this was not a 0.16.0 regression. The tap smoothed the photo by
+  about 2 px, which washes a 3-4 px black out until it looks like ordinary metal ("That spot
+  isn't a black reflection"); a loop under ~5 px and a painted dot under ~0.4% of the piece
+  were refused as "too small"; the darkest pixel or two of a pinpoint also counted as
+  backdrop-black and dropped out of what was painted.
+- **Fix.** A tap that finds nothing at the usual scale looks again at fine scale and takes a
+  spot that is truly black, or clearly darker than the gold right around it (new
+  `touchup.fine_max_seed_vs_lit`, `fine_ring_ratio`, `fine_max_vs_lit`). It is judged against
+  that local gold, not the whole piece, and refused if wider than `fine_max_extent` (shading
+  or engraving). A loop does the same; a painted area is taken as drawn down to 3 pixels
+  (a 3x3 closing puts back the darkest pixels). A pinpoint's soft skirt goes with it
+  (`fine_fringe_level` 0.95): the first version left a faint ring after the fill (11-16% of
+  the dip on a medium-dark speck), now 2-7%. 3, 4, 6, 8 and 12 px specks are reached by tap,
+  loop and paint.
+- **Unchanged on purpose:** the automatic finder (`fine=False`) still lists nothing under
+  ~16 px: real photos carry 50-250 tiny dark specks each and the pipeline already heals the
+  deep ones, so listing them all would bury the real reflections. On Sanal's 15 real photos
+  a tap on each listed outline gives exactly the old result (0 changed).
+- **Found by checking the first version on the real photos:** a stray tap on plain gold
+  could outline a huge area (57,802 px) because the pinpoint was cut against the whole
+  piece's brightness; now local and capped (median pick 177 px, nothing above the old path's
+  maximum). 17% of random taps on plain metal now outline a tiny dark crevice (before: 4%
+  picked something, mostly larger regions); the outline is visible and can be tapped off.
+- **Known limits:** a near-black speck inside a broad dark shade is still outlined as the
+  whole shade by a tap (old behaviour; paint it or draw a loop); a 3 px speck only slightly
+  darker than the gold is not tap-pickable (paint it). Real photos of tiny reflections from
+  Sanal's camera were not available: tested on synthetic specks (7+ sizes and depths) and
+  on the 15 real photos for regressions.
+- **Whole-app QA on this PC:** 126 tests pass; selftest; the real-photo flow (15 photos, no
+  errors); 6 page drives at two window sizes; and, new, the **real pywebview window** (real
+  WebView2 and js_api bridge) driven end to end: three photos processed, pop-up, tap / paint /
+  loop on tiny specks, show-without, undo, finish, tab switching, no page errors.
+
 ## 0.16.0 — edit straight from camera RAW (behind a switch); fix the reflections you marked (2026-12-16)
 
 The owner: build the two features left over from 0.15.0, then do a full QA and QC.

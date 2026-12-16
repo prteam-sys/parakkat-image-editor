@@ -243,6 +243,23 @@ out and the rest were designed darks (cut-outs, crevices), so a person
 decides. His fixes and the outlines he leaves are logged, and *Reviews &
 learning* tunes how much the tool outlines (`touchup.find.dark_below`).
 
+Since 0.16.1 a tap, a loop and *Paint* also reach pinpoint blacks (3 px and up on a
+760 px piece). Before, the tap smoothing (about 2 px) washed a few-pixel black out so it
+looked like plain metal ("That spot isn't a black reflection"), a loop under ~5 px and a
+painted dot under ~0.4% of the piece were refused as too small. Now a tap that finds
+nothing at that scale looks again at fine scale (`touchup.fine_*`): the spot must be
+truly black (at most `fine_max_seed_vs_lit` of the lit metal) or clearly darker than the
+metal right around it (`fine_ring_ratio`, `fine_max_vs_lit`); it is judged against that
+local metal, not the whole piece, is at most `fine_max_extent` across (a wider dark is
+shading or engraving, refused), and its soft skirt goes with it (`fine_fringe_level`) so
+no faint ring is left after the fill. A painted area is taken as drawn. **The automatic
+finder is deliberately unchanged** (`select_reflection(..., fine=False)`): real photos
+carry 50-250 tiny dark specks each, the pipeline already heals the deep ones
+(`retouch.heal_specks`), and listing the rest would bury the real reflections. Known
+limits: a near-black speck sitting in a broad dark shade is still outlined as the whole
+shade by a tap (paint it or draw a loop); a 3 px speck only slightly darker than the
+gold is not tap-pickable (paint it).
+
 Since 0.12.0 the rebuilt gold blends in (a thin-plate surface matched to the metal
 at the edge, the dark band tapered to nothing, a wide soft blend; settings
 `touchup.solver`, `edge_decay`, `taper`, `feather_frac`), the window zooms (wheel or

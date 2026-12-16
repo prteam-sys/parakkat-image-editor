@@ -55,8 +55,10 @@ def scene_of(bgr: np.ndarray, product: np.ndarray, lcfg: dict) -> dict:
 
 
 def select_reflection(bgr: np.ndarray, product: np.ndarray, size_px: float, x: int, y: int,
-                      tcfg: dict, lcfg: dict, scene: dict | None = None) -> tuple[np.ndarray | None, str]:
-    """(mask, "") for the reflection under the click, or (None, reason)."""
+                      tcfg: dict, lcfg: dict, scene: dict | None = None, fine: bool = True) -> tuple[np.ndarray | None, str]:
+    """(mask, "") for the reflection under the click, or (None, reason). `fine`: a click may also pick a pinpoint black
+    (the automatic finder passes False: it keeps to what it was tuned on)."""
+    pinpoint = False
     h, w = product.shape
     inside = scene["inside"] if scene else inside_silhouette(product)
     r = round(tcfg["search_radius"] * size_px)
@@ -83,8 +85,32 @@ def select_reflection(bgr: np.ndarray, product: np.ndarray, size_px: float, x: i
         return None, "outside"
     seed = np.unravel_index(np.argmin(np.where(near, Ls, np.inf)), Ls.shape)
     dark = float(Ls[seed])
-    if dark > tcfg["max_seed_vs_lit"] * lit:
+    if dark > tcfg["max_seed_vs_lit"] * lit and not fine:
         return None, "not_dark"
+    if dark > tcfg["max_seed_vs_lit"] * lit:
+        # A pinpoint black (a few pixels) is washed out by the smoothing above and looks like ordinary metal: look at it
+        # at fine scale. The person pointed at it, and it must still be truly black (the same limit), so engraving shadows
+        # beside a tap are not taken for it.
+        Lf = cv2.GaussianBlur(L, (0, 0), 0.7)
+        sf = max(3, round(0.005 * size_px))
+        nearf = np.zeros(Ls.shape, np.uint8)
+        cv2.circle(nearf, (cx, cy), sf, 1, -1)
+        nearf = (nearf > 0) & ins
+        if not nearf.any():
+            return None, "not_dark"
+        seedf = np.unravel_index(np.argmin(np.where(nearf, Lf, np.inf)), Lf.shape)
+        df = float(Lf[seedf])
+        # Truly black (a 2-3 pixel black measures ~0.35 of the gold at this scale), or clearly darker than the metal right
+        # around it: a medium-dark pinpoint is left alone by the automatic speck healing, so he has to be able to pick it.
+        ys, xs = np.ogrid[:Ls.shape[0], :Ls.shape[1]]
+        d2 = (ys - seedf[0]) ** 2 + (xs - seedf[1]) ** 2
+        around = (d2 >= (sf + 2) ** 2) & (d2 <= (sf + 8) ** 2) & ins & (metal > 0.5)
+        ring_med = float(np.median(Lf[around])) if around.sum() >= 20 else lit
+        if not (df <= tcfg.get("fine_max_seed_vs_lit", 0.45) * lit
+                or (df <= tcfg.get("fine_ring_ratio", 0.65) * ring_med and df <= tcfg.get("fine_max_vs_lit", 0.8) * lit)):
+            return None, "not_dark"
+        Ls, seed, dark = Lf, seedf, df
+        pinpoint, lit = True, min(lit, ring_med)  # judged against the metal right around it, not the whole piece
 
     # Never into the dark rim along the outline: that is the edge, not a reflection.
     dist_out = (scene["dist"] if scene else cv2.distanceTransform(inside.astype(np.uint8), cv2.DIST_L2, 5))[roi]
@@ -97,6 +123,8 @@ def select_reflection(bgr: np.ndarray, product: np.ndarray, size_px: float, x: i
     if (ys.min() == 0 and y0 > 0) or (xs.min() == 0 and x0 > 0) or (ys.max() == region.shape[0] - 1 and y1 < h) \
             or (xs.max() == region.shape[1] - 1 and x1 < w) or max(np.ptp(ys), np.ptp(xs)) > tcfg["max_extent"] * size_px:
         return None, "too_big"
+    if pinpoint and max(np.ptp(ys), np.ptp(xs)) > tcfg.get("fine_max_extent", 0.03) * size_px:
+        return None, "not_dark"  # not a pinpoint: it is the shading or an engraving, not a black reflection
     lab = scene["lab"][roi] if scene else cv2.cvtColor(bgr[roi].astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
     neutral_black = (lab[..., 0] < tcfg["backdrop_L"]) & (np.hypot(lab[..., 1], lab[..., 2]) < tcfg["backdrop_chroma"])
     if neutral_black[region].mean() > tcfg["max_backdrop_share"]:
@@ -104,7 +132,9 @@ def select_reflection(bgr: np.ndarray, product: np.ndarray, size_px: float, x: i
 
     # Its soft edge, up to the lit metal.
     grow = max(1, round(tcfg["fringe"] * size_px))
-    edge = (cv2.dilate(region.astype(np.uint8), _disk(grow)) > 0) & ins & (Ls < tcfg["fringe_level"] * lit)
+    # a pinpoint's soft skirt is as wide as the dot itself: take more of it, or a faint ring is left behind
+    fl = tcfg.get("fine_fringe_level", 0.95) if pinpoint else tcfg["fringe_level"]
+    edge = (cv2.dilate(region.astype(np.uint8), _disk(grow)) > 0) & ins & (Ls < fl * lit)
     out = np.zeros((h, w), bool)
     out[roi] = region | edge
     return out, ""
@@ -133,7 +163,8 @@ def select_in_outline(bgr: np.ndarray, product: np.ndarray, size_px: float, outl
     L, metal = lab[..., 0], _metal_lab(lab, product[roi], lcfg)[1]
     Ls = cv2.GaussianBlur(L, (0, 0), max(1.0, tcfg["smooth"] * size_px))
     region = loop & ins & (dist_out > tcfg["outline_margin"] * size_px)
-    if region.sum() < (0.004 * size_px) ** 2:
+    # what was painted is what he meant, however small (a pinpoint black is only a few pixels): only a loop or a tap is judged by size
+    if region.sum() < (4 if exact else (0.004 * size_px) ** 2):
         return None, "too_small"
     ring = (cv2.dilate(loop.astype(np.uint8), _disk(max(1, round(tcfg["context"] * size_px)))) > 0) & ~loop & ins & (metal > 0.5)
     if ring.sum() < 50:
@@ -141,19 +172,28 @@ def select_in_outline(bgr: np.ndarray, product: np.ndarray, size_px: float, outl
     lit = float(np.percentile(Ls[ring], tcfg["lit_percentile"]))
     dark = float(np.percentile(Ls[region], 5))
     neutral_black = (L < tcfg["backdrop_L"]) & (np.hypot(lab[..., 1], lab[..., 2]) < tcfg["backdrop_chroma"])
+    fine = False
     if exact:
         if neutral_black[region].mean() > tcfg["max_backdrop_share"]:
             return None, "opening"
         cand = region & ~neutral_black
     else:
-        if dark > tcfg["drawn_max_dark_vs_lit"] * lit:
-            return None, "not_dark"
+        if dark > tcfg["drawn_max_dark_vs_lit"] * lit:  # a pinpoint black inside the loop is washed out by the smoothing: fine scale, same limit
+            Lf = cv2.GaussianBlur(L, (0, 0), 0.7)
+            dark_f = float(np.percentile(Lf[region], 1))
+            if dark_f > tcfg["drawn_max_dark_vs_lit"] * lit:
+                return None, "not_dark"
+            Ls, dark, fine = Lf, dark_f, True
         cand = region & (Ls < dark + tcfg["drawn_level"] * (lit - dark)) & ~neutral_black
-    if cand.sum() < (0.003 * size_px) ** 2:
+    # the darkest pixel or two of a black reflection can look like backdrop-black and drop out: they sit inside it, so they go back in
+    cand = (cv2.morphologyEx(cand.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0) & region
+    if cand.sum() < (3 if exact else (0.003 * size_px) ** 2):
         return None, "too_small"
     grow = max(1, round(tcfg["fringe"] * size_px))
     near = cv2.dilate(loop.astype(np.uint8), _disk(grow)) > 0
-    edge = (cv2.dilate(cand.astype(np.uint8), _disk(grow)) > 0) & ins & near & (Ls < tcfg["fringe_level"] * lit) & ~neutral_black
+    # a pinpoint (found at fine scale, or a few painted pixels) has a skirt as wide as the dot itself: take more of it
+    fl = tcfg.get("fine_fringe_level", 0.95) if fine or cand.sum() < (0.02 * size_px) ** 2 else tcfg["fringe_level"]
+    edge = (cv2.dilate(cand.astype(np.uint8), _disk(grow)) > 0) & ins & near & (Ls < fl * lit) & ~neutral_black
     out = np.zeros((h, w), bool)
     out[roi] = cand | edge
     return out, ""
@@ -366,7 +406,7 @@ def find_reflections(bgr: np.ndarray, product: np.ndarray, size_px: float, tcfg:
         x, y = int(sx + ox), int(sy + oy)
         if taken[sy, sx]:
             continue
-        mask, _ = select_reflection(bgr, product, size_px, x, y, tcfg, lcfg, scene)
+        mask, _ = select_reflection(bgr, product, size_px, x, y, tcfg, lcfg, scene, fine=False)
         if mask is None:
             continue
         m = mask[box]

@@ -168,6 +168,12 @@ GUIDE_HTML = """
   finished photo, paint <i>A black reflection</i> over a reflection you see and press
   <i>Fix the reflections I marked</i>: the Fix window opens with that black already
   outlined and picked, ready for <i>Remove</i>.</li>
+  <li><b>Tiny black reflections</b> (a few pixels across) are not listed by the tool: a
+  photo has dozens of tiny dark specks and listing them all would bury the real ones
+  (the darkest are filled in automatically). In the Fix window, <b>zoom in</b> (mouse
+  wheel) and <b>tap</b> the speck, drag a <b>loop</b> round it, or <b>paint</b> it:
+  all three reach a speck of 3 pixels. Paint always works; a tap or loop is refused
+  only when the spot is hardly darker than the gold around it.</li>
 </ol>
 
 <h3>What the tool changes</h3>
