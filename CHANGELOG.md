@@ -39,9 +39,21 @@ well it serves the user, and make it efficient. Camera RAW editing is a later up
   read *In the queue* / *Your own edits, skipped* ("already finished" no longer counts the
   tool's own work); the fix toast says which folder the sizes were written to; Help explains
   kept copies and moved originals.
+- **Found by an independent review of this change, then fixed:** *Try again*, *Save and try
+  again* and *Finish them as they are* now also work from the kept copy (they used to read only
+  the dead path and stop the photo again); an empty or damaged file in place is passed over for
+  the kept copy, which it never overwrites; *Find the original…* compares with the finished or
+  the waiting (retouched) photo, and when there is nothing to compare only refuses a file whose
+  name names another product (and says it could not compare); a copy is made again when a
+  same-size file is saved over the original; Before / After names the real finished file; if a
+  photo's whole folder was moved away, fixing reflections or finishing refuses with a plain
+  sentence instead of quietly recreating the old folder; the marking window no longer shows the
+  check pop-up's buttons, unsaved marks are restored only if the saved marks they were made on
+  are unchanged (and just opening a photo writes no draft), the thumbnail redraws after *Find the
+  original…*, and a check he put off with *Later* does not pop up again after marking.
 - **Fixes found on the way.** The photo-bank summary could stay stale after a change
   (generation counter); a worker crash stored a whole traceback as the photo's reason.
-- 14 new tests (vault, moved originals, unreadable files, plain errors, camera RAW, give-up)
+- 19 new tests (vault, moved originals, unreadable files, plain errors, camera RAW, give-up)
   and a vault check in the selftest; 89 tests in all.
 
 ## 0.14.0 — the photo bank: learn from Sanal's own RAW, Neuroviz and final photos (2026-12-16)

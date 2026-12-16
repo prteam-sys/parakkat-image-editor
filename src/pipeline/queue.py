@@ -142,6 +142,16 @@ def destination(raw: Path, cfg: dict, folders: dict) -> Path:
     return Path(folders["output_root"]) / rel
 
 
+def folder_gone(path: Path, cfg: dict, folders: dict) -> str:
+    """Why finished sizes can't go beside `path`: its folder was moved or deleted, and writing would quietly recreate
+    it elsewhere (and the new files would then look like new photos). "" if they can."""
+    d = destination(path, cfg, folders)
+    if cfg["output_location"] == "separate_folder" or d.is_dir():
+        return ""
+    return (f"The folder this photo was in ({d.name}) isn't there any more, so the finished sizes have nowhere to go. "
+            "Put the folder back where it was, then try again.")
+
+
 def finished_photo(raw: Path, cfg: dict, folders: dict) -> Path | None:
     """The raw's finished photo if one is already there (any image type),
     e.g. Sanal's own PGB21-26-091_1.webp beside RAW PGB21-26-091_1.webp."""
@@ -175,11 +185,19 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
     parsed = naming.parse_filename(path.name, cfg)
     sku = parsed.sku if parsed else None
 
+    vdir = folders.get("vault") and Path(folders["vault"]).expanduser()
     bgr = read_image(path)
+    from_copy = False
+    if bgr is None:  # moved, empty or damaged since: a retry still works from the copy kept earlier
+        spare = vault.find_spare(vdir, path, folders.get("exceptions") and Path(folders["exceptions"]).expanduser())
+        bgr = read_image(spare) if spare is not None else None
+        from_copy = bgr is not None
+        if from_copy and (gone := folder_gone(path, cfg, folders)):
+            return {"status": "exception", "sku": sku, "reason": gone}
     if bgr is None:
         return {"status": "exception", "sku": sku, "reason": "Couldn't open this photo. " + why_unreadable(path)}
-    if cfg.get("vault", {}).get("keep", True):  # so feedback and fixes still work if the file is moved later
-        vault.keep_original(folders.get("vault") and Path(folders["vault"]).expanduser(), path)
+    if not from_copy and cfg.get("vault", {}).get("keep", True):  # so feedback and fixes still work if the file is moved later
+        vault.keep_original(vdir, path)
 
     hint = outline_of(path, bgr, cfg, folders)
     align_result, retouch_result, why = edit_photo(bgr, path.name, cfg, hint)

@@ -31,7 +31,7 @@ from app import __version__, feedback_log  # noqa: E402
 from app.update_checker import check_for_update  # noqa: E402
 from image_engine.naming import GUIDE_HTML  # noqa: E402
 from pipeline import held, vault
-from pipeline.queue import (add_sku, destination, process_one, read_image, run_batch, save_finished,  # noqa: E402
+from pipeline.queue import (add_sku, destination, folder_gone, process_one, read_image, run_batch, save_finished,  # noqa: E402
                             why_unreadable)
 from pipeline.state import JobStateDB  # noqa: E402
 from pipeline.watcher import scan_once  # noqa: E402
@@ -388,7 +388,8 @@ class Api:
 
     def _original(self, path: str) -> Path | None:
         """The photo's original now: where it was, else the kept copy, else its copy in Needs your eyes."""
-        return vault.find_original(self._vault_dir(), Path(path), self.folders.get("exceptions"))
+        return vault.find_original(self._vault_dir(), Path(path), self.folders.get("exceptions"),
+                                   readable=lambda f: read_image(f) is not None)
 
     def _file(self, path: str, which: str) -> Path | None:
         """The photo's original ("raw") or its finished photo, wherever it is now (None if nowhere).
@@ -419,8 +420,14 @@ class Api:
         return {"before": before, "after": after,
                 "before_why": None if before else "The original isn't where it was and no copy was kept (it was made before this version kept copies).",
                 "after_why": None if after else "The finished photo isn't where it was saved: it was moved, renamed or deleted.",
-                "name": Path(path).name, "finished_name": (self._file(path, "finished") or Path("")).name,
+                "name": Path(path).name, "finished_name": self._finished_name(job, path),
                 "fidelity": result.get("fidelity"), "to_check": result.get("reflections_to_check", 0)}
+
+    def _finished_name(self, job, path: str) -> str:
+        """The finished photo's own file name (never the kept copy's hash name)."""
+        result = json.loads(job["result_json"]) if job and job["result_json"] else {}
+        exports = result.get("exports") or []
+        return Path(exports[0]).name if exports else (self._file(path, "finished") or Path("")).name
 
     def _where_it_was(self, path: str, which: str) -> tuple[Path | None, str]:
         """The file where Sanal would look for it (never the app's own kept copy, which is hidden away), or why not."""
@@ -470,17 +477,27 @@ class Api:
     def _relink(self, path: str, new: Path):
         """Checks the picked file is a readable photo, and the same shot as the finished one when there is one; keeps a copy."""
         from calibration import learn
+        from image_engine import naming
         img = read_image(new)
         if img is None:
             return {"ok": False, "why": "Couldn't open that file. " + why_unreadable(new)}
-        fin = self._file(path, "finished") if (self.db.get(path) or {}).get("status") == "done" else None
-        other = read_image(fin) if fin is not None else None
-        if other is not None and not learn.same_photo(img, other):
-            return {"ok": False, "why": "That doesn't look like the same shot as this photo's finished version. Pick the original of this one."}
+        job = self.db.get(path) or {}
+        fin = self._file(path, "finished") if job.get("status") == "done" else None
+        ref = read_image(fin) if fin is not None else None
+        if ref is None and job.get("status") == "review" and self._held_dir():  # waiting for its check: the retouched photo
+            kept = held.load(self._held_dir(), Path(path))
+            ref = kept[0] if kept else None
+        if ref is not None:
+            if not learn.same_photo(img, ref):
+                return {"ok": False, "why": "That doesn't look like the same shot as this photo's finished version. Pick the original of this one."}
+        else:  # nothing to compare the picture with: at least the SKU in the names must not disagree
+            a, b = naming.label_sku(Path(path).name, self.cfg), naming.label_sku(new.name, self.cfg)
+            if a and b and a != b:
+                return {"ok": False, "why": f"That file's name says {b}, but this photo is {a}. Pick the original of this one."}
         if vault.keep_original(self._vault_dir(), Path(path), new) is None:
             return {"ok": False, "why": "Couldn't keep a copy of that photo (is the disk full?)."}
         self._thumbs.clear()
-        return {"ok": True}
+        return {"ok": True, "unchecked": ref is None}
 
     def vault_info(self):
         """What the app keeps of Sanal's originals and finished photos (for Settings)."""
@@ -769,6 +786,8 @@ class Api:
         t = self._touch
         if t is None or len(t["stack"]) < 2:
             return {"ok": False, "why": "Nothing fixed yet."}
+        if gone := folder_gone(Path(t["path"]), self.cfg, self.folders):
+            return {"ok": False, "why": gone}
         written = save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
         self.db.update_result(t["path"], exports=[str(p) for p in written])  # where they are now, for the photo's view
         self._log_touch()
@@ -794,6 +813,8 @@ class Api:
         job = self.db.get(t["path"])
         if job is None or job["status"] != "review":
             return self.touchup_save()
+        if gone := folder_gone(Path(t["path"]), self.cfg, self.folders):
+            return {"ok": False, "why": gone}
         written = save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
         self._log_touch()
         removed = sum(t["batch"])

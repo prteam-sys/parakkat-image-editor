@@ -251,8 +251,10 @@ saved with <code>edited</code> added; delete that copy if you don't need it.</p>
 own folder (<i>Settings &rarr; Kept copies</i>, kept 120 days, removable there). So marking
 areas, feedback, <i>Fix reflections</i> and the Before / After view keep working after you move,
 rename or delete the original. A photo edited before this was added has no copy: if the tool
-says it can't find the original, press <i>Find the original&hellip;</i> and pick the file; the
-tool checks it is the same shot.</p>
+says it can't find the original, press <i>Find the original&hellip;</i> and pick the file. The
+tool checks it is the same shot when it has the finished (or retouched) photo to compare with;
+otherwise it only checks that the file name doesn't name another product, and tells you it
+could not compare.</p>
 <p>A photo the tool says it <b>couldn't open</b> is usually empty (still copying, or an
 iCloud / OneDrive file not downloaded yet), damaged, or not a photo; the message says which.
 Camera RAW files (CR2, NEF, ARW, DNG &hellip;) are counted and left alone: editing straight

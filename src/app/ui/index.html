@@ -856,7 +856,11 @@ async function needsVersion(path) {
 async function reveal(p) { const r = await p; if (r && r.ok === false && r.why) toast(r.why); }
 async function findOriginal(path, then) {  // the original was moved: Sanal points at it, and a copy is kept
   const r = await api().relink_original(path);
-  if (r.ok) { toast('Found: a copy is kept, so this photo works even if the file moves again'); if (then) then(); } else if (r.why) toast(r.why);
+  if (r.ok) {
+    renderEyes.key = null;  // the card's thumbnail was blank: draw it again
+    toast(r.unchecked ? "Kept a copy. The tool had nothing to compare it with, so check it's the right photo" : 'Found: a copy is kept, so this photo works even if the file moves again');
+    if (then) then();
+  } else if (r.why) toast(r.why);
   return r;
 }
 
@@ -1107,7 +1111,9 @@ async function openFix(path) {  // "Fix reflections" on a finished photo: this w
   $('#rvp').hidden = false;
   await rvNext();
 }
+function rvFailedReset() { rv.failed = null; $('#rvp-find').hidden = $('#rvp-giveup').hidden = true; }
 function rvClose(msg) {
+  rvFailedReset();
   const back = (rv.single || rv.eyes) && !$('#modal').hidden;
   $('#rvp').hidden = true; rv.open = false; rv.single = null;
   if (rv.eyes) { rv.eyes = null; eyesMode(false); }
@@ -1205,6 +1211,7 @@ function rvToggle(id) { rv.sel.has(id) ? rv.sel.delete(id) : rv.sel.add(id); rvD
 
 // ---- marking a photo: Needs your eyes (the original) or a finished photo (the result). Same window, zoom and brush.
 function eyesMode(on) {
+  rvFailedReset();
   $('#rvp').classList.toggle('eyes', on);
   for (const id of ['#rvp-side']) $(id).hidden = on;
   for (const id of ['#eyes-side', '#eyes-labels']) $(id).hidden = !on;
@@ -1214,7 +1221,7 @@ function eyesMode(on) {
 }
 async function openEyes(path, which = 'raw') {
   if (rv.open) return;
-  rv.open = true; rv.later = false; rv.single = null; rv.sel = new Set(); rv.cands = []; rv.fixes = 0;
+  rv.open = true; rv.single = null; rv.sel = new Set(); rv.cands = []; rv.fixes = 0;  // rv.later stays: a check he put off does not pop up again after marking
   rv.eyes = { path, which, strokes: [], savedN: 0, savedNote: '', label: which === 'raw' ? 'piece' : 'problem', tags: new Set(), labels: {}, tagNames: {}, warned: false };
   $('#rvp').hidden = false; eyesMode(true);
   $('#rvp-which').textContent = path.split(/[\\/]/).pop() + (which === 'finished' ? ' · the finished photo' : ' · the original');
@@ -1225,23 +1232,27 @@ async function openEyes(path, which = 'raw') {
   $('#eyes-find').hidden = !(r.can_relink);
   if (!r.ok) return rvState(r.why);
   Object.assign(rv.eyes, { which: r.which, labels: r.labels, tagNames: r.tags, strokes: r.strokes, savedN: r.strokes.length, savedNote: r.note || '', tags: new Set(r.tags_on || []), loaded: true });
+  rv.eyes.base = eyesSig(r.strokes, r.note, r.tags_on || []);
   if (r.which !== which) { rv.eyes.label = r.which === 'raw' ? 'piece' : 'problem'; $('#rvp-which').textContent = path.split(/[\\/]/).pop() + (r.which === 'finished' ? ' · the finished photo' : ' · the original'); }
   $('#eyes-note').value = r.note || '';
-  const draft = eyesDraftLoad(rv.eyes);  // marks made earlier and never saved (a failed save, a closed window): not lost
-  if (draft && !r.strokes.length) { rv.eyes.strokes = draft.strokes; rv.eyes.tags = new Set(draft.tags); $('#eyes-note').value = draft.note || ''; }
+  // Marks made earlier and never saved (a failed save, a closed window) are not lost, if the saved state they were made on is still the same.
+  let draft = eyesDraftLoad(rv.eyes);
+  if (draft && draft.base !== rv.eyes.base) { try { localStorage.removeItem(eyesDraftKey(rv.eyes)); } catch (err) { /* nothing to remove */ } draft = null; }
+  if (draft) { rv.eyes.strokes = draft.strokes; rv.eyes.tags = new Set(draft.tags); $('#eyes-note').value = draft.note || ''; }
   $('#eyes-reason').textContent = r.reason ? 'The tool stopped on this photo: ' + r.reason : '';
   eyesVersionShow(r.version);
   setImage(r.image); setTool('paint'); eyesDraw();
   if (r.switched) rvState(r.switched);
-  else if (draft && !r.strokes.length && draft.strokes.length) rvState('Your unsaved marks from last time are back. Press Save feedback to keep them.');
+  else if (draft) rvState('Your unsaved marks from last time are back. Press Save feedback to keep them.');
 }
 // Marks are kept in the page as he paints, so a save that fails (or a window closed by mistake) never costs him the work.
 const eyesDraftKey = (E) => 'eyes-draft:' + E.path + ':' + E.which;
+const eyesSig = (strokes, note, tags) => JSON.stringify([strokes, String(note || '').trim(), [...tags].sort()]);  // the marks, note and tags as one value
 function eyesDraftSave(E) {
   if (!E.loaded) return;
   try {
-    if (E.strokes.length || E.tags.size || $('#eyes-note').value.trim()) localStorage.setItem(eyesDraftKey(E), JSON.stringify({ strokes: E.strokes, tags: [...E.tags], note: $('#eyes-note').value }));
-    else localStorage.removeItem(eyesDraftKey(E));
+    if (eyesSig(E.strokes, $('#eyes-note').value, E.tags) !== E.base) localStorage.setItem(eyesDraftKey(E), JSON.stringify({ base: E.base, strokes: E.strokes, tags: [...E.tags], note: $('#eyes-note').value }));
+    else localStorage.removeItem(eyesDraftKey(E));  // nothing unsaved: no draft
   } catch (err) { /* storage full or not allowed: the marks are still in the window */ }
 }
 function eyesDraftLoad(E) { try { return JSON.parse(localStorage.getItem(eyesDraftKey(E)) || 'null'); } catch (err) { return null; } }
@@ -1285,7 +1296,7 @@ async function eyesSave(retry) {
   try {
     const r = await api().eyes_save(E.strokes, [...E.tags], $('#eyes-note').value.trim());
     if (!r.ok) return rvState(r.why);
-    E.savedN = E.strokes.length; E.savedNote = $('#eyes-note').value.trim();
+    E.savedN = E.strokes.length; E.savedNote = $('#eyes-note').value.trim(); E.base = eyesSig(E.strokes, E.savedNote, E.tags);
     try { localStorage.removeItem(eyesDraftKey(E)); } catch (err) { /* nothing to remove */ }
     if (retry) { const t = await api().retry(E.path); if (t && t.ok === false) return rvState('Saved, but the photo could not be queued again.'); }
     rvClose(retry ? 'Saved: the tool is editing this photo again using your outline' : 'Saved with this photo: the tool learns from it');

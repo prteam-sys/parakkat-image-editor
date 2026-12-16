@@ -230,3 +230,85 @@ def test_a_fixed_photo_records_where_its_new_sizes_were_written(tmp_path):
     assert saved["ok"] and saved["where"]
     now = json.loads(api.db.get(str(raw))["result_json"])["exports"]
     assert now and all(Path(p).exists() for p in now), "the photo's view finds the files just written"
+
+
+# ---------------- found by the independent review of 0.15.0 ----------------
+def test_try_again_works_from_the_kept_copy_when_the_original_moved(tmp_path):
+    api, folders, raw, res = _done(tmp_path)
+    raw.rename(tmp_path / "in" / "moved.png")
+    again = process_one(raw, api.cfg, folders)  # what Try again / Save and try again / Finish them as they are run
+    assert again["status"] == "done", again
+    # and with its folder gone too: no quiet recreation of the old folder, a plain reason instead
+    shutil.rmtree(tmp_path / "in")
+    gone = process_one(raw, api.cfg, folders)
+    assert gone["status"] == "exception" and "isn't there any more" in gone["reason"] and not (tmp_path / "in").exists()
+
+
+def test_an_empty_original_is_passed_over_for_the_kept_copy_and_never_overwrites_it(tmp_path):
+    api, folders, raw, res = _done(tmp_path)
+    kept = vault._find(Path(folders["vault"]), "originals", raw)
+    good = kept.stat().st_size
+    raw.write_bytes(b"")  # an iCloud placeholder / a bad copy in its place
+    assert api._original(str(raw)) == kept and read_image(api._original(str(raw))) is not None
+    assert api.eyes_open(str(raw), "finished")["ok"] and api.touchup_open(str(raw))["ok"]
+    assert "isn't where it was" not in (api.compare(str(raw))["before_why"] or "")
+    again = process_one(raw, api.cfg, folders)
+    assert again["status"] == "done" and kept.stat().st_size == good, "the good copy is not replaced by the empty file"
+
+
+def test_find_the_original_compares_with_the_waiting_photo_and_names_must_not_disagree(tmp_path):
+    from pipeline import held
+    api, folders = _api(tmp_path)
+    folders["vault"] = str(tmp_path / "vault")
+    raw = tmp_path / "in" / "RAW PSR306W-12-021_2.png"
+    img = _ring(seed=4)
+    cv2.imwrite(str(raw), img)
+    api.db.enqueue_if_new(str(raw))
+    api.db.mark_review(str(raw), "PSR306W-12-021", json.dumps({"exports": []}))
+    held.save(Path(api._held_dir()), raw, img, np.full(img.shape[:2], 255, np.uint8), 300.0, [])
+    raw.unlink()
+    other = tmp_path / "other.png"
+    cv2.imwrite(str(other), np.full_like(img, 40))
+    assert api._relink(str(raw), other)["ok"] is False, "a different picture is refused while the retouched photo is there to compare"
+    same = tmp_path / "in" / "x.png"
+    cv2.imwrite(str(same), img)
+    assert api._relink(str(raw), same) == {"ok": True, "unchecked": False}
+    # nothing to compare with (a stopped photo): only a name that names another product is refused
+    stopped = tmp_path / "in" / "RAW PGB21-26-091_1.png"
+    api.db.enqueue_if_new(str(stopped))
+    api.db.mark_exception(str(stopped), "PGB21-26-091", "Unsure")
+    wrong = tmp_path / "in" / "RAW PIDLA98-052_1.png"
+    cv2.imwrite(str(wrong), img)
+    out = api._relink(str(stopped), wrong)
+    assert out["ok"] is False and "PGB21-26-091" in out["why"]
+    right = tmp_path / "in" / "IMG_0007.png"
+    cv2.imwrite(str(right), img)
+    assert api._relink(str(stopped), right) == {"ok": True, "unchecked": True}
+
+
+def test_a_same_size_replacement_is_copied_again_and_compare_names_the_real_file(tmp_path):
+    folder = tmp_path / "v"
+    f = tmp_path / "a.tif"
+    f.write_bytes(b"A" * 10)
+    kept = vault.keep_original(folder, f)
+    f.write_bytes(b"B" * 10)
+    import os
+    os.utime(f, (kept.stat().st_mtime + 5, kept.stat().st_mtime + 5))  # saved again later, same size
+    assert vault.keep_original(folder, f).read_bytes() == b"B" * 10
+    (tmp_path / "d").mkdir()
+    api, folders, raw, res = _done(tmp_path / "d")
+    for p in res["exports"]:
+        Path(p).rename(Path(p).with_name("moved " + Path(p).name))
+    named = api.compare(str(raw))["finished_name"]
+    assert named == Path(res["exports"][0]).name, named
+
+
+def test_fixing_reflections_never_recreates_a_folder_that_was_moved_away(tmp_path):
+    api, folders, raw, res = _done(tmp_path)
+    assert api.touchup_open(str(raw))["ok"]
+    api.touchup_outline([[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]])
+    api._touch["stack"].append(api._touch["stack"][-1].copy())
+    api._touch["batch"].append(1)
+    (tmp_path / "in").rename(tmp_path / "Archive")  # the folder, with everything in it, moved
+    out = api.touchup_save()
+    assert out["ok"] is False and "isn't there any more" in out["why"] and not (tmp_path / "in").exists()

@@ -33,7 +33,8 @@ def _keep(folder, kind: str, key: Path, src: Path) -> Path | None:
     try:
         src = Path(src)
         dest = _dest(folder, kind, key, src.suffix)
-        if dest.exists() and dest.stat().st_size == src.stat().st_size:
+        # Current = same size and copied after the source was last changed (a same-size replacement is recopied).
+        if dest.exists() and dest.stat().st_size == src.stat().st_size and dest.stat().st_mtime_ns >= src.stat().st_mtime_ns:
             return dest
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(dest.name + ".part")
@@ -68,14 +69,9 @@ def keep_result(folder, key: Path, finished: Path) -> Path | None:
     return _keep(folder, "results", Path(key), Path(finished))
 
 
-def find_original(folder, key: Path, exceptions: Path | str | None = None) -> Path | None:
-    """The original now: where it was, else the vault's copy, else the copy the tool put in Needs your eyes."""
+def find_spare(folder, key: Path, exceptions: Path | str | None = None) -> Path | None:
+    """A copy of the original that is not the file itself: the vault's, else the one the tool put in Needs your eyes."""
     key = Path(key)
-    try:
-        if key.is_file():
-            return key
-    except OSError:
-        pass
     kept = _find(folder, "originals", key)
     if kept is not None:
         return kept
@@ -87,6 +83,22 @@ def find_original(folder, key: Path, exceptions: Path | str | None = None) -> Pa
         except OSError:
             pass
     return None
+
+
+def find_original(folder, key: Path, exceptions: Path | str | None = None, readable=None) -> Path | None:
+    """The original now: where it was, else a copy (find_spare). If `readable(file)` is given and the file in place
+    is not the size of the kept copy, an unreadable one (empty, cut off) is passed over for the kept copy."""
+    key = Path(key)
+    try:
+        if key.is_file():
+            kept = _find(folder, "originals", key)
+            if (kept is None or readable is None or key.stat().st_size == kept.stat().st_size
+                    or (key.stat().st_size > 0 and readable(key))):
+                return key
+            return kept
+    except OSError:
+        pass
+    return find_spare(folder, key, exceptions)
 
 
 def find_result(folder, key: Path, recorded: Path | None = None) -> Path | None:
