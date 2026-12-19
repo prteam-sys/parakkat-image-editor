@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.17.0 — Import and Edit tabs, a revamped Settings (2026-12-18)
+
+The owner's UI brief (spec: `docs/ui-redesign-plan.md`). Step 1 of 3: the screens. The editing
+itself is unchanged; the new manual tools (magic picker, heal, colour, clone stamp ...) come in
+the next steps.
+
+- **Import tab** (was *Edit photos*): the import controls on top, then the results as pairs, the
+  original on the left and the edited photo on the right, click a pair to look closer. An
+  *automation* chip says what the tool does by itself right now; a *before you start* list,
+  a *Saving to* line with *Open*, a done notice and an *earlier photos* drawer
+  (`Api.history`) are new. *Clear queue* empties the board after a batch (board only: nothing
+  is deleted, `board.since` is stored in the local settings).
+- **Edit tab** (replaces *Needs your eyes*, the check pop-up, the Fix window and the marking
+  window): an inbox of photos waiting for the reflection check and photos the tool stopped on,
+  and one workbench for the photo you open (today's Pick / Paint / Move tools, before / after
+  with *Show original*, *Skip for now*, *Tell the tool...*, *Open in Edit* from any finished
+  pair). The same code runs behind it, so marks, fixes and reviews are learned exactly as before.
+- **Automation** is shown honestly: the tool finishes a photo alone only when every black
+  reflection on it is at least 95% sure *and* replaying his own past decisions shows 95% over at
+  least 30 of them (`Api._automation`, existing `learning.reflections.auto_p`, `gate_auto`).
+- **Settings**: Folders, Automation, Camera RAW, **Storage & clean-up** (*Clear all work data*:
+  asks first, shows the size, never touches photos, finished photos, reviews, marks, the photo
+  bank, fixes or settings), **Older copies of this tool** (scan Applications / Downloads / Desktop /
+  Documents, list with version, size, date, tick, move to the Trash or Recycle Bin; only paths from
+  the fresh scan, never the running copy or the data folder) and **Components & system check**
+  (Python and every part with its version, writable folders, free disk, newer versions as
+  information only, *Run the self-check* through the real engine). `src/app/maintenance.py`,
+  `tests/test_maintenance.py`.
+- Help text and README rewritten for the new tabs.
+- Known and unchanged: a finished photo beside an original that was moved or renamed is picked
+  up again as a new photo by the folder check.
+
 ## 0.16.1 — minute black reflections can be picked (2026-12-16)
 
 The owner: minute and really small reflections are not getting selected; test and debug the

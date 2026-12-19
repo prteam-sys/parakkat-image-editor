@@ -37,8 +37,8 @@ src/image_engine/              align, retouch, export, fidelity-check, naming
 src/pipeline/                  job-state DB, folder watcher, worker queue
 src/matching/                  one-time raw<->final library pairing (ORB)
 src/calibration/                parameter fitting + Claude review prompt
-src/app/                       pywebview UI (Edit photos/Needs your eyes/Help/
-                                Feedback/Settings tabs) + feedback log;
+src/app/                       pywebview UI (Import/Edit/Reviews & learning/
+                                Photo bank/Help/Feedback/Settings tabs) + feedback log;
                                 app version lives in src/app/__init__.py
 src/cli.py                     headless entry point (same engine, no GUI)
 packaging/macos/setup.py       py2app config
@@ -110,12 +110,12 @@ Needed once per new version (the app is unsigned by choice). On macOS 14
 and older, right-click the app → **Open** also works.
 
 Sanal points the app at the folder he already keeps the Neuroviz photos in
-(Edit photos → Choose folder, which also starts the editing; *Choose photos*
+(Import → Choose folder, which also starts the editing; *Choose photos*
 takes single files from anywhere, so nothing is copied into a set folder).
 It edits every photo in it, subfolders included, in folder-then-name order, and saves the finished photos beside
 the originals (or in one separate folder that copies his subfolders). It
 keeps its own state in `~/ParakkatImageEditor/` (job database, logs, a copy
-of each Needs-your-eyes photo). Settings tuned on that Mac go
+of each photo the tool stopped on). Settings tuned on that Mac go
 in `~/ParakkatImageEditor/settings.local.json`, which holds only the values
 that differ from the shipped defaults, so new versions still deliver new
 defaults.
@@ -231,8 +231,8 @@ retouched photo is held (status `review`, nothing exported) until Sanal has
 seen it in a pop-up: the likely ones are outlined, he taps the ones to remove
 (or taps a black the tool missed, which is outlined for him), and only then
 every size is written (`finish_review.enabled`; *Finish them as they are*
-skips the check). *Fix reflections* on a finished photo (since 0.12.0) opens the
-same window for that photo. Since 0.11.0 the finder tries every dark low point the way a
+skips the check). *Open in Edit* on a finished photo (since 0.17.0; *Fix reflections* before)
+opens the same workbench for that photo. Since 0.11.0 the finder tries every dark low point the way a
 tap would (it used to take one point per dark patch and lost reflections that
 touch other dark areas), ranks the outlines by how much lit gold rings them
 and shows the top six; a black it still misses can be tapped, or outlined by
@@ -271,8 +271,8 @@ the tool would have been right 85% / 95% of the time.
 
 ## Marks, feedback and his own version on a photo (0.13.0)
 
-*Needs your eyes* photos (the tool stopped on them) and finished photos (*Mark areas…*
-in the compare window) open a marking window (`eyes_open` / `eyes_save`): the photo
+Photos the tool stopped on and finished photos (*Tell the tool…* in the Edit tab, since 0.17.0)
+open the marking view (`eyes_open` / `eyes_save`): the photo
 on a square, the same zoom and brush as the reflection window, four meanings
 (`learn.REGION_LABELS`: the whole piece, something is wrong, a black reflection, fine as
 it is), tags (`learn.TAGS`, including *piece missed*, *wrong crop*, *dark piece*) and a
@@ -302,7 +302,7 @@ marks, reviews, Fix reflections and Before / After failed *after* the work was d
 finished photo's Shopify size (`~/ParakkatImageEditor/.vault/{originals,results}/<sha1 of the
 job path>.<ext>`; settings `vault.keep` / `vault.keep_days`, pruned at start, waiting and stopped
 photos never). The job stays keyed by the original's path; `Api._original` resolves where it was,
-then the vault, then the *Needs your eyes* copy. `learn.save_review / save_feedback /
+then the vault, then the copy kept for stopped photos. `learn.save_review / save_feedback /
 attach_version` take a `source` (the copy to read) and file everything under the job path, and
 never fail for a missing picture. `Api.relink_original` lets him point at the file for photos
 edited before the vault (checked: readable, and `learn.same_photo` as the finished photo).
@@ -313,6 +313,23 @@ then `image_engine/rawdevelop.py` develops it in memory (rawpy / LibRaw: camera 
 `docs/camera-raw-plan.md`. `Api.touchup_open_marked` opens the Fix window with the painted
 *black reflection* marks of a finished photo already outlined and picked.
 Tests: `tests/test_vault_and_errors.py`, `tests/test_camera_raw.py`, `tests/test_marked_reflections.py`.
+
+## Import / Edit tabs and the new Settings (0.17.0)
+
+Spec and build order: `docs/ui-redesign-plan.md` (step 1 of 3 is in; the manual tools come next).
+The page is still one file, `src/app/ui/index.html`. *Import* shows the board as pairs (original
+left, edited photo right); `Api.list_jobs` returns the queue, the photos waiting for the check
+(`review` status), the finished ones since `board.since` (set by `Api.clear_queue`), a `history`
+count and per-photo `auto_removed` / `align_conf` / `retouch_conf`; `Api.history` lists earlier
+ones. *Edit* is the old reflection window turned into a tab: the inbox plus one workbench (`#rvp`,
+the same `rv` state machine, modes suggest / single / eyes), so every fix, mark and review is
+learned exactly as before. `Api._automation` reports what the tool does alone (needs every
+outline at `learning.reflections.auto_p` .95 *and* the replay precision `gate_auto` .95 over at
+least 30 decisions). `src/app/maintenance.py` backs Settings: `storage_info` / `clear_work` (only
+inside the app's own folder; the learned logs `touchup`, `review`, `feedback` are kept),
+`find_old_copies` / `trash_copies` (Trash or Recycle Bin, only paths from the fresh scan) and
+`system_check` (versions, writable folders, free disk, newer versions as information only; the
+sealed Mac app cannot update parts one by one). Tests: `tests/test_maintenance.py`.
 
 ## Modifying this safely
 

@@ -147,7 +147,7 @@ def is_valid(name: str, cfg: dict) -> bool:
 GUIDE_HTML = """
 <h2>How the tool works</h2>
 <ol>
-  <li><b>Pick your folder.</b> On <i>Edit photos</i>, press <i>Choose folder</i> and
+  <li><b>Pick your folder.</b> On <i>Import</i>, press <i>Choose folder</i> and
   pick the folder the photos are already in: nothing needs to be copied anywhere,
   and editing starts at once. Subfolders are included, so keep your folders exactly
   as you like them. A few photos from different places? Press <i>Choose photos</i>.</li>
@@ -160,17 +160,21 @@ GUIDE_HTML = """
   it copies your subfolders there.</li>
   <li><b>New photos start by themselves</b> while <i>Start new photos
   automatically</i> is on: drop photos into the folder and they get done.</li>
-  <li><b>Needs your eyes</b> lists anything the tool wasn't sure about, with the
-  reason. Nothing is saved for those. Fix it by hand and press <i>Done, I fixed
-  it</i>, or press <i>Try again</i>. To help the tool learn, press <i>Give feedback
-  &amp; mark areas</i> (paint where the piece is or what is wrong, and say why) or
-  <i>Add my version&hellip;</i> (your own retouched photo of the same shot). On a
-  finished photo, paint <i>A black reflection</i> over a reflection you see and press
-  <i>Fix the reflections I marked</i>: the Fix window opens with that black already
-  outlined and picked, ready for <i>Remove</i>.</li>
+  <li><b>The results</b> appear on <i>Import</i> as pairs: your original on the left, the
+  edited photo on the right. Click a pair to look closer and review it. When a batch is done,
+  press <i>Clear queue</i> to empty the board for the next batch: nothing is deleted, the photos
+  stay where they were saved, and the earlier ones can be looked at again under <i>earlier photos</i>.</li>
+  <li><b>The Edit tab</b> is where you are needed. It lists the photos waiting for your check
+  of the black reflections and the photos the tool stopped on (with the reason; nothing is saved
+  for those). For a stopped photo, fix it by hand and press <i>Done, I fixed it</i>, press <i>Try
+  again</i>, or press <i>Tell the tool&hellip;</i> (paint where the piece is or what is wrong, and say
+  why) or <i>Add my version&hellip;</i> (your own retouched photo of the same shot). To work on a
+  photo that is already finished, press <i>Open in Edit</i> on its pair. In the Edit tab, paint <i>A black reflection</i>
+  over a reflection you see and press <i>Fix the reflections I marked</i>: the photo opens with that
+  black already outlined and picked, ready for <i>Remove</i>. Everything you do in the Edit tab teaches the tool.</li>
   <li><b>Tiny black reflections</b> (a few pixels across) are not listed by the tool: a
   photo has dozens of tiny dark specks and listing them all would bury the real ones
-  (the darkest are filled in automatically). In the Fix window, <b>zoom in</b> (mouse
+  (the darkest are filled in automatically). In the Edit tab, <b>zoom in</b> (mouse
   wheel) and <b>tap</b> the speck, drag a <b>loop</b> round it, or <b>paint</b> it:
   all three reach a speck of 3 pixels. Paint always works; a tap or loop is refused
   only when the spot is hardly darker than the gold around it.</li>
@@ -205,8 +209,8 @@ on (what is measured is remembered). When your finals agree and photos held back
 appears under <i>What the tool can change now</i>. <i>Make the pack</i> prepares pictures and numbers for your
 Claude: attach them, press <i>Copy the instruction</i>, paste it, then paste Claude's answer back and
 <i>Send to Vivek&hellip;</i>.</p>
-<p><b>Mark areas and feedback</b>: on a photo in <i>Needs your eyes</i> (or <i>Mark areas&hellip;</i>
-in a finished photo's window) pick what a mark means &mdash; <i>The whole piece</i>, <i>Something is
+<p><b>Tell the tool</b> (marks and feedback): on a photo in the <i>Edit</i> tab (a stopped photo, or
+<i>Tell the tool</i> on any photo you open there) pick what a mark means &mdash; <i>The whole piece</i>, <i>Something is
 wrong here</i>, <i>A black reflection</i> or <i>Fine as it is</i> &mdash; and paint it on the photo (zoom
 with the wheel, <i>Move</i> drags). Tick what is wrong, add a note and press <i>Save feedback</i>:
 it is saved with the photo and travels in <i>Send reviews</i>. Paint <i>The whole piece</i> over a photo
@@ -214,7 +218,7 @@ the tool couldn't find the piece on and press <i>Save and try again</i>: the pho
 using your outline. <i>Add my version&hellip;</i> keeps your own retouch beside it; the tool learns
 the size and place from it.</p>
 <p><b>Big black camera reflections</b> (the camera or the photographer mirrored as a
-black shape on polished gold): after the tool retouches a photo, a window opens with
+black shape on polished gold): after the tool retouches a photo, it waits in the Edit tab; open it and you see
 the photo and the black patches it thinks are reflections outlined in
 <b>pink</b>. <b>Tap an outline to pick it</b> (it turns red); each picked one is rebuilt
 in the piece's own gold, keeping a soft shadow so it still looks polished. If you see
@@ -222,16 +226,21 @@ a black patch it didn't outline, tap it and it is outlined for you; if a tap can
 get it, <b>hold and drag a loop all the way round it</b> and let go: the black inside
 the loop is outlined for you. To choose the exact area yourself, <b>zoom in</b> (mouse wheel, or pinch on the trackpad), press <b>Paint</b> and paint over the black; painting again adds to it. <b>Move</b> (or hold the space bar) drags the photo; <b>Fit</b> shows all of it again. Then press the
 big button: the photo is finished and every size is saved. <i>Show without them</i>
-previews the removal first and <i>Undo</i> takes it back. <i>Later</i> closes the
-window and the photos wait for you on the Home page (<i>Check them now</i>, or
-<i>Finish them as they are</i> to save them untouched). An outline can be wrong (an
+previews the removal first and <i>Undo</i> takes it back. <i>Show original</i> puts the original beside the photo.
+<i>Skip for now</i> leaves a photo waiting and goes on to the next; <i>Back to the list</i> returns to the
+Edit list, where the photos wait for you (<i>Check the reflections</i>, or
+<i>Finish them all as they are</i> to save them untouched). An outline can be wrong (an
 opening, a crease, an eye): pick only real reflections. <b>The tool learns from what
 you pick, what you leave and what you paint</b>: outlines that look like ones you removed before are <b>amber</b>. When it has proved itself on your own choices, <i>Reviews &amp; learning</i> offers to pick them for you (you can still untick), and later to finish photos without waiting for you. Openings, the outline and shading are left alone even
-if tapped. To skip the window, switch off <i>Show me the black reflections</i> in
-Settings; you can still fix a finished photo with <i>Fix reflections</i>.</p>
+if tapped. To skip the check, switch off <i>Check the black reflections before a photo is finished</i> in
+<i>Settings &rarr; Automation</i>; you can still fix a finished photo with <i>Open in Edit</i>.</p>
+<p><b>Automation.</b> The tool finishes a photo by itself only when it is at least 95% sure of every black
+reflection on it, <i>and</i> replaying your own past decisions shows it would have been right 95% of the time
+over at least 30 of them. Until both are true, everything it is unsure about waits for you in <i>Edit</i>. The
+chip at the top of <i>Import</i> says what it does now; <i>Reviews &amp; learning</i> shows the evidence.</p>
 <p><b>SKU under the product (when you need it).</b> The finished photos never have
 it, so they are ready as they are. When you want it, press <i>Add SKU</i> on a
-photo (open it from <i>Recently finished</i>), or <i>Add SKU to finished photos</i>
+photo (open it from the <i>Results</i>), or <i>Add SKU labels</i>
 for all of them. A copy of each size, with the SKU in small white letters below the
 piece as on the catalogue photos, goes into a <code>With SKU</code> folder next to
 the finished photos; the finished photos themselves are not changed. The SKU is read
@@ -239,6 +248,21 @@ from the file name (<code>RAW PGB21-26-091_1.webp</code> &rarr; PGB21-26-091); a
 whose name has no SKU gets no copy.</p>
 <p>Antique or oxidised pieces, where dark recesses are part of the finish: check
 the first few results, and tell us in <i>Feedback</i> if a finish was lightened.</p>
+
+<h3>Settings tools</h3>
+<ul>
+  <li><b>Clear all work data</b> (<i>Settings &rarr; Storage &amp; clean-up</i>) empties the lists and the tool's work copies. It
+  asks first and says how much it will clear. It never touches your photos, the finished photos, or anything the tool
+  has learned (reviews, marks, the photo bank, your fixes, your settings). Photos still in your folder that have no
+  finished photo yet are picked up again on the next check.</li>
+  <li><b>Older copies of this tool</b> looks in the usual places (Applications, Downloads, Desktop, Documents) for
+  older downloads of the app and lists them with their version, size and date. You tick the ones to remove; they go to the
+  Trash (Recycle Bin on Windows), not away for good. The copy you are running and the tool's own data folder are never listed.</li>
+  <li><b>Check this computer</b> lists the parts the tool needs and their versions (Python, OpenCV, NumPy and the rest), whether the
+  folders can be written to, and how much disk space is free. <i>Run the self-check</i> edits one made-up product through the real
+  engine to prove everything works. The parts are packed inside the app and tested together, so they move forward only with a new
+  version of the app: a newer one listed is information, not something to install.</li>
+</ul>
 
 <h3>File names</h3>
 <p>Any name works; the original is never changed or overwritten. The finished
@@ -257,7 +281,7 @@ saved with <code>edited</code> added; delete that copy if you don't need it.</p>
 
 <h3>If you move or rename an original</h3>
 <p>The tool keeps a private copy of every original it edits, and of each finished photo, inside its
-own folder (<i>Settings &rarr; Kept copies</i>, kept 120 days, removable there). So marking
+own folder (<i>Settings &rarr; Storage &amp; clean-up</i>, kept 120 days, removable there). So marking
 areas, feedback, <i>Fix reflections</i> and the Before / After view keep working after you move,
 rename or delete the original. A photo edited before this was added has no copy: if the tool
 says it can't find the original, press <i>Find the original&hellip;</i> and pick the file. The
@@ -270,7 +294,7 @@ Camera RAW files (CR2, NEF, ARW, DNG &hellip;) are counted and left alone until 
 <i>Settings &rarr; Camera RAW &rarr; Edit camera RAW files</i>. Then the tool develops each one in memory
 (white balance as the camera set it; the RAW file itself is never changed) and edits it like any other
 photo. <b>This is new and not yet checked against photos from your camera:</b> look at the first results
-in the check pop-up and, if they come out too dark or too light, move <i>Brightness</i> in that card.
+and, if they come out too dark or too light, move <i>Brightness</i> in <i>Settings &rarr; Camera RAW</i>.
 If another file has the same name beside a RAW (the camera's JPEG, a converted DNG, a TIFF), the RAW is the one edited, once. A RAW the tool cannot
 decode is explained in the card, and you can still export it as JPEG, PNG, TIFF or WebP.</p>
 

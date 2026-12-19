@@ -253,6 +253,7 @@ class Api:
         self._stop = threading.Event()
         self._paused = False
         self._batch_started = 0.0
+        self._selfcheck: dict = {}
         self._last_scan = {"new": 0, "already_finished": 0, "ignored": 0, "camera_raw": 0, "at": 0.0}
         self._update: dict | None = None
         self._thumbs: dict = {}
@@ -353,8 +354,18 @@ class Api:
             "folders": {k: self.folders[k] for k in CHOOSABLE_FOLDERS},
             "output_location": self.cfg["output_location"], "watch_folder": self.cfg["watch_folder"],
             "sku": self._sku, "finish_review": self.cfg["finish_review"]["enabled"],
-            "update": self._update,
+            "update": self._update, "automation": self._automation(),
         }
+
+    def _automation(self) -> dict:
+        """What the tool does with the black reflections now: its earned mode, and the bar it must clear (from the settings)."""
+        from calibration import reflection_model
+        rc = self.cfg["learning"]["reflections"]
+        try:
+            mode = reflection_model.current(Path(self.folders["logs"]), self.cfg)["mode"]
+        except Exception:  # noqa: BLE001 -- the chip is information: never worth a failure
+            mode = "suggest"
+        return {"mode": mode, "wanted": rc["mode"], "auto_p": rc["auto_p"], "min_n": rc["gate_auto"]["min_n"], "precision": rc["gate_auto"]["precision"]}
 
     def list_jobs(self):
         """Up next (queue order), recently finished, and needs-your-eyes."""
@@ -369,7 +380,8 @@ class Api:
             return {"path": j["path"], "name": p.name, "folder": "" if folder == "." else folder,
                     "status": j["status"], "reason": reason, "kind": kind, "finished_at": j["finished_at"],
                     "finished_name": Path(exports[0]).name if exports else None,
-                    "to_check": result.get("reflections_to_check", 0)}
+                    "to_check": result.get("reflections_to_check", 0), "auto_removed": result.get("reflections_removed_auto", 0),
+                    "align_conf": result.get("align_confidence"), "retouch_conf": result.get("retouch_confidence")}
 
         from calibration import learn
 
@@ -378,12 +390,27 @@ class Api:
             return {**view(j), "review": r and r.get("verdict"), "marks": len((r or {}).get("regions") or []),
                     "mine": bool((r or {}).get("sanal"))}
 
+        since = float(self.cfg.get("board", {}).get("since", 0))
+        every = self.db.jobs(("done",), 10**6, newest_first=True)
+        done, older = [j for j in every if (j["finished_at"] or 0) > since], [j for j in every if (j["finished_at"] or 0) <= since]
         return {
             "queue": [view(j) for j in self.db.jobs(("processing", "pending"), 200)],
             "waiting": [view(j) for j in self.db.jobs(("review",), 200)],  # retouched, waiting for the reflection check
-            "recent": [reviewed(j) for j in self.db.jobs(("done",), 48, newest_first=True)],
+            "recent": [reviewed(j) for j in done[:120]],  # the results board: what finished since the last Clear queue
+            "history": len(older),
             "needs_eyes": [reviewed(j) for j in self.db.jobs(("exception", "failed"), 300, newest_first=True)],
         }
+
+    def history(self, limit: int = 80):
+        """The finished photos cleared from the board (Clear queue), newest first: the drawer on the Import tab."""
+        since = float(self.cfg.get("board", {}).get("since", 0))
+        older = [j for j in self.db.jobs(("done",), 10**6, newest_first=True) if (j["finished_at"] or 0) <= since]
+        out = []
+        for j in older[:max(1, min(int(limit), 300))]:
+            p = Path(j["path"])
+            exports = (json.loads(j["result_json"]) if j["result_json"] else {}).get("exports", [])
+            out.append({"path": j["path"], "name": p.name, "finished_name": Path(exports[0]).name if exports else None, "finished_at": j["finished_at"]})
+        return {"ok": True, "total": len(older), "items": out}
 
     def _vault_dir(self) -> Path | None:
         return Path(self.folders["vault"]) if self.folders.get("vault") else None
@@ -520,6 +547,72 @@ class Api:
         live = self.db.jobs(("pending", "processing", "review", "exception", "failed"), 10**7)
         n = vault.clear(self._vault_dir(), vault.protected(j["path"] for j in live))
         return {**self.vault_info(), "removed": n}
+
+    # --- the results board and the Settings tools (0.17.0) ---
+    def clear_queue(self):
+        """Clears the results board for the next batch. Only the board: no photo, kept copy, review or learning is touched
+        (the finished photos stay in the history); photos that still need the user stay in Edit until handled."""
+        left = self.db.counts()
+        save_local({"board": {"since": time.time()}})
+        self._reload()
+        return {"ok": True, "needs": left.get("review", 0) + left.get("exception", 0) + left.get("failed", 0)}
+
+    def storage_get(self):
+        from app import maintenance
+        return {"ok": True, **maintenance.storage_info(self.folders, self.db, CONFIG_LOCAL)}
+
+    def work_clear(self):
+        """Empties the work data (queue, kept copies, waiting and stopped copies, error log). Never what the tool has learned,
+        never his own photo folders."""
+        from app import maintenance
+        if self._running():
+            return {"ok": False, "why": "Editing is running. Pause it first, or wait until it is done."}
+        r = maintenance.clear_work(self.folders, self.db, APP_SUPPORT)
+        save_local({"board": {"since": 0}})
+        self._reload()
+        return {"ok": True, **r}
+
+    def old_copies_scan(self):
+        from app import maintenance
+        return {"ok": True, "copies": maintenance.find_old_copies(__version__), "current": __version__}
+
+    def old_copies_trash(self, paths: list):
+        from app import maintenance
+        return {"ok": True, **maintenance.trash_copies([str(p) for p in paths], __version__)}
+
+    def system_check(self):
+        from app import maintenance
+        return {"ok": True, **maintenance.system_check(self.folders)}
+
+    def self_check_start(self):
+        """The built-in self-test (one synthetic product through the real engine in a throwaway folder), in the background."""
+        import contextlib
+        import io
+        import threading
+        if self._selfcheck.get("running"):
+            return {"ok": True, **self._selfcheck}
+        if self._running():
+            return {"ok": False, "why": "Editing is running: run the self-check when it is done."}
+        self._selfcheck = {"running": True, "pass": None, "line": "", "started": time.time()}
+
+        def go():
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    code = selftest()
+                ok = code == 0
+            except SystemExit as e:
+                ok = not e.code
+            except Exception as e:  # noqa: BLE001
+                ok = False
+                buf.write(repr(e))
+            last = [x for x in buf.getvalue().splitlines() if x.strip()]
+            self._selfcheck = {"running": False, "pass": ok, "line": (last[-1] if last else "")[:300], "secs": round(time.time() - self._selfcheck["started"])}
+        threading.Thread(target=go, daemon=True).start()
+        return {"ok": True, **self._selfcheck}
+
+    def self_check_state(self):
+        return {"ok": True, **self._selfcheck}
 
     # --- one-click reflection fix ---
     _TOUCH_WHY = {

@@ -80,15 +80,15 @@
   .segmented button.on { background: var(--panel-2); color: var(--text); box-shadow: 0 0 0 1px var(--line) inset; }
 
   /* ---- hero ---- */
-  .hero { display: flex; gap: 28px; align-items: center; margin-top: 16px; padding: 24px 28px; }
-  .ring { width: 124px; height: 124px; flex: none; position: relative; }
-  .ring > svg { transform: rotate(-90deg); display: block; }
+  .hero { display: flex; gap: 22px; align-items: center; margin-top: 12px; padding: 14px 22px; }
+  .ring { width: 88px; height: 88px; flex: none; position: relative; }
+  .ring > svg { transform: rotate(-90deg); display: block; width: 100%; height: 100%; }
   .ring .bar { transition: stroke-dashoffset .7s ease; }
-  .ring .center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font-weight: 700; font-size: 24px; font-variant-numeric: tabular-nums; }
+  .ring .center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; }
   .ring .center small { display: block; font-size: 11px; color: var(--muted); font-weight: 500; }
   .ring.spin > svg { animation: breathe 2.4s ease-in-out infinite; }
   @keyframes breathe { 50% { filter: drop-shadow(0 0 10px rgba(217,178,95,.45)); } }
-  .hero h2 { margin: 0 0 4px; font-size: 23px; font-weight: 650; }
+  .hero h2 { margin: 0 0 2px; font-size: 20px; font-weight: 650; }
   .hero p { margin: 0; color: var(--muted); }
   .hero .now { margin-top: 6px; font-size: 12.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 640px; }
 
@@ -147,7 +147,6 @@
   .touch-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 
   /* ---- the check before a photo is finished ---- */
-  .rvp { z-index: 25; }
   .rvp .sheet { width: min(1040px, 100%); }
   .rvp-grid { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 16px; align-items: start; }
   .rvp-main { min-width: 0; }
@@ -262,6 +261,65 @@
   textarea { min-height: 120px; resize: vertical; }
   .stack { display: grid; gap: 16px; max-width: 820px; }
 
+  /* ---- 0.17.0: the Import board, the Edit inbox and workbench, Settings sections ---- */
+  .autochip { cursor: pointer; }
+  .autochip:hover { filter: brightness(1.15); }
+  .strip { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 18px; }
+  .strip.attn { border-color: #ff2bd6; }
+  .strip.done { border-color: rgba(124,200,150,.55); }
+  .strip b { font-size: 15px; }
+  .statline { margin: 12px 2px 0; color: var(--muted); font-size: 12.5px; }
+  details.fold > summary { cursor: pointer; font-weight: 650; font-size: 14px; list-style: none; display: flex; align-items: center; gap: 8px; }
+  details.fold > summary::-webkit-details-marker { display: none; }
+  details.fold > summary::before { content: "▸"; color: var(--gold); display: inline-block; transition: transform .15s; }
+  details.fold[open] > summary::before { transform: rotate(90deg); }
+  details.fold > summary .count { color: var(--faint); font-weight: 500; }
+  details.fold[open] > summary { margin-bottom: 10px; }
+  .preflight ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+  .preflight li::before { content: "✓"; color: var(--ok); margin-right: 9px; font-weight: 700; }
+  .preflight li.warn::before { content: "!"; color: var(--warn); }
+  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; max-height: 780px; overflow: auto; padding: 2px; }
+  .pair { background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; animation: fade .3s ease; transition: border-color .15s; }
+  .pair:hover { border-color: var(--gold-deep); }
+  .pair-imgs { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 0; padding: 0; text-align: left; }
+  .pair-imgs .side { position: relative; background: #000; min-width: 0; }
+  .pair-imgs .side img, .pair-imgs .side .ph { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+  .pair-imgs .side i { position: absolute; left: 6px; top: 6px; font-style: normal; font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,.66); color: var(--muted); }
+  .pair .cap { display: flex; align-items: center; gap: 7px; padding: 8px 10px; font-size: 12px; color: var(--muted); background: var(--panel); flex-wrap: wrap; }
+  .pair .cap .nm { flex: 1; min-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge2 { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
+  .badge2.good { color: var(--ok); border-color: rgba(124,200,150,.45); }
+  .badge2.check { color: var(--warn); border-color: rgba(240,182,90,.6); }
+  .badge2.mine { color: var(--gold-2); border-color: rgba(217,178,95,.5); }
+  .hist-row { display: flex; gap: 12px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13px; cursor: pointer; }
+  .hist-row:hover { background: var(--panel-2); }
+  .hist-row span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .inbox-h { margin: 18px 0 10px; }
+  .wb .sheet { width: 100%; overflow: visible; max-height: none; }
+  .chip.quiet { border-color: var(--line); color: var(--muted); background: none; cursor: pointer; }
+  .chip.quiet:hover { color: var(--text); }
+  .chip.warn { border-color: rgba(240,182,90,.6); color: var(--warn); }
+  .wb header .btn { white-space: nowrap; }
+  .wb-mode button.on { background: var(--gold); color: #1b1408; font-weight: 650; }
+  .rvp-col { min-width: 0; }
+  #wb-orig img { width: 100%; border-radius: 10px; border: 1px solid var(--line); background: #000; }
+  .sec { margin: 26px 0 -6px; font-size: 12px; letter-spacing: .8px; text-transform: uppercase; color: var(--gold); font-weight: 650; }
+  .sec:first-child { margin-top: 0; }
+  .tbl { display: grid; grid-template-columns: 1fr auto; gap: 5px 18px; font-size: 13px; margin: 6px 0; }
+  .tbl .k { color: var(--muted); } .tbl .v { text-align: right; font-variant-numeric: tabular-nums; }
+  .tbl .sum { font-weight: 650; border-top: 1px solid var(--line); padding-top: 6px; }
+  .check-row { display: grid; grid-template-columns: 14px 190px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; align-items: start; }
+  .check-row:last-child { border-bottom: 0; }
+  .check-row .d { color: var(--muted); overflow-wrap: anywhere; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; background: var(--faint); }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.fail { background: var(--bad); } .dot.info { background: var(--gold); }
+  .copy-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .copy-row:last-child { border-bottom: 0; }
+  .copy-row input { margin-top: 3px; }
+  .copy-row .p { color: var(--faint); font-size: 12px; word-break: break-all; }
+  .confirm { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--bad); border-radius: 10px; background: rgba(236,122,106,.07); }
+  .note { margin-top: 12px; padding: 10px 13px; border-left: 3px solid var(--gold-deep); background: rgba(217,178,95,.06); border-radius: 0 8px 8px 0; color: var(--muted); font-size: 12.5px; }
+
   @media (max-width: 1040px) {
     .grid-2, .cols, .bank-sets { grid-template-columns: 1fr; }
     .stats { grid-template-columns: repeat(3, 1fr); }
@@ -292,8 +350,8 @@
     <div><b><span class="gold">Parakkat</b></span> <b>Image Editor</b><small id="version-line">&nbsp;</small></div>
   </div>
   <nav class="tabs" role="tablist">
-    <button class="active" data-tab="edit">Edit photos</button>
-    <button data-tab="eyes">Needs your eyes <span class="badge" id="eyes-badge" hidden>0</span></button>
+    <button class="active" data-tab="import">Import</button>
+    <button data-tab="edit">Edit <span class="badge" id="edit-badge" hidden>0</span></button>
     <button data-tab="learning">Reviews &amp; learning</button>
     <button data-tab="bank">Photo bank</button>
     <button data-tab="help">Help</button>
@@ -305,37 +363,39 @@
 </header>
 
 <main>
-  <!-- ================= EDIT PHOTOS ================= -->
-  <section class="tab active" id="tab-edit">
+  <!-- ================= IMPORT ================= -->
+  <section class="tab active" id="tab-import">
     <div class="grid-2">
       <div class="card">
         <div class="label"><svg width="16" height="16"><use href="#i-folder"/></svg>Photos to edit</div>
         <div class="path selectable" id="src-path">…</div>
-        <div class="hint">Pick the folder your photos are already in: nothing needs to be copied here. Every photo in it and its subfolders is edited, whatever it's called, and the finished photos are saved next to the originals.</div>
         <div class="row">
           <button class="btn primary" onclick="chooseFolder('incoming_raw')"><svg width="16" height="16"><use href="#i-folder"/></svg>Choose folder…</button>
           <button class="btn" onclick="choosePhotos()" title="Pick single photos from any folder">Choose photos…</button>
           <button class="btn ghost" onclick="openFolder('incoming_raw')">Open</button>
         </div>
-        <label class="switch"><input type="checkbox" id="watch" onchange="setWatch(this.checked)"> Start new photos automatically</label>
-        <label class="switch"><input type="checkbox" id="finish-review" onchange="setFinishReview(this.checked)"> Show me the black reflections to remove before each photo is finished</label>
+        <label class="switch"><input type="checkbox" class="js-watch" onchange="setWatch(this.checked)"> Start new photos automatically</label>
       </div>
       <div class="card">
-        <div class="label"><svg width="16" height="16"><use href="#i-out"/></svg>Finished photos go</div>
-        <div class="segmented" role="radiogroup">
-          <button data-where="next_to_originals" onclick="setWhere(this.dataset.where)">Next to the originals</button>
-          <button data-where="separate_folder" onclick="setWhere(this.dataset.where)">One separate folder</button>
-        </div>
+        <div class="label"><svg width="16" height="16"><use href="#i-out"/></svg>Saving to</div>
+        <div class="path selectable" id="saving-to">…</div>
         <div class="hint" id="where-hint"></div>
-        <div id="separate-row" hidden>
-          <div class="path selectable" id="out-path" style="margin-top:12px">…</div>
-          <div class="row">
-            <button class="btn" onclick="chooseFolder('output_root')">Change folder…</button>
-            <button class="btn ghost" onclick="openFolder('output_root')">Open</button>
+        <div class="row">
+          <div class="segmented where-seg" role="radiogroup">
+            <button data-where="next_to_originals" onclick="setWhere(this.dataset.where)">Next to the originals</button>
+            <button data-where="separate_folder" onclick="setWhere(this.dataset.where)">One separate folder</button>
           </div>
+          <button class="btn" id="out-change" hidden onclick="chooseFolder('output_root')">Change folder…</button>
+          <button class="btn ghost" onclick="openOutput()">Open</button>
         </div>
       </div>
     </div>
+    <div class="row" style="margin:12px 0 0">
+      <button class="chip autochip" id="auto-chip" onclick="showTab('settings')" title="What the tool does by itself: change it in Settings, under Automation"></button>
+      <button class="chip quiet" id="pre-btn" onclick="togglePre()">Before you start ▾</button>
+      <span class="muted" id="cam-note" hidden></span>
+    </div>
+    <div class="card preflight" id="preflight" hidden style="margin-top:10px"><ul id="preflight-list"></ul></div>
 
     <div class="card hero" aria-live="polite">
       <div class="ring" id="ring">
@@ -353,43 +413,142 @@
       </div>
     </div>
 
-    <div class="card wait-banner" id="wait-banner" hidden>
-      <div><b id="wait-title"></b><div class="muted" id="wait-sub"></div></div>
+    <div class="card strip attn" id="needs-strip" hidden>
+      <div><b id="needs-title"></b><div class="muted" id="needs-sub"></div></div>
       <div class="spacer"></div>
-      <button class="btn" onclick="finishWaiting()" title="Save them exactly as retouched, with no black reflection removed">Finish them as they are</button>
-      <button class="btn primary" onclick="openReviewPopup(true)">Check them now</button>
+      <button class="btn primary" onclick="showTab('edit')">Open Edit</button>
+    </div>
+    <div class="card strip done" id="batch-done" hidden>
+      <svg width="30" height="30" style="color:var(--ok)"><use href="#i-check"/></svg>
+      <div><b id="bd-title"></b><div class="muted" id="bd-sub"></div></div>
+      <div class="spacer"></div>
+      <button class="btn primary" id="bd-open-edit" hidden onclick="showTab('edit')">Open Edit</button>
+      <button class="btn" onclick="openOutput()"><svg width="16" height="16"><use href="#i-folder"/></svg>Open output folder</button>
+      <button class="btn" id="bd-clear" onclick="clearQueue()" title="Empties this board for the next batch. Nothing is deleted: the photos stay where they were saved.">Clear queue</button>
     </div>
 
-    <p class="muted" id="cam-note" hidden style="margin:0 0 12px"></p>
-    <div class="stats">
-      <div class="card stat"><div class="n" id="n-waiting">0</div><div class="t">In the queue</div></div>
-      <div class="card stat"><div class="n" id="n-working">0</div><div class="t">Editing now</div></div>
-      <div class="card stat done"><div class="n" id="n-done">0</div><div class="t">Finished by the tool</div></div>
-      <div class="card stat eyes" onclick="showTab('eyes')" title="See them"><div class="n" id="n-eyes">0</div><div class="t">Need your eyes</div></div>
-      <div class="card stat"><div class="n" id="n-already">0</div><div class="t">Your own edits, skipped</div></div>
+    <div class="card" id="results" style="margin-top:16px">
+      <h3>Results <span class="count" id="res-count"></span><span class="count">· the original on the left, the edited photo on the right; click a pair to look closer</span>
+        <span class="spacer"></span>
+        <button class="btn small" id="sku-all" onclick="addSkuAll()" title="Adds the SKU under the product on a copy of each finished photo, in a 'With SKU' folder. The finished photos are not changed.">Add SKU labels</button>
+        <button class="btn small" id="clear-btn" onclick="clearQueue()" title="Empties this board for the next batch. Nothing is deleted: the photos stay where they were saved.">Clear queue</button>
+      </h3>
+      <div class="board" id="gallery"></div>
+      <div class="row"><button class="btn small ghost" id="hist-btn" hidden onclick="toggleHistory()"></button></div>
+      <div id="hist" hidden></div>
     </div>
 
-    <div class="cols">
-      <div class="card">
-        <h3>Up next <span class="count" id="queue-count"></span></h3>
-        <ol class="list" id="queue-list"></ol>
-      </div>
-      <div class="card">
-        <h3>Recently finished <span class="count">· click a photo to compare and review it</span>
-          <button class="btn small" id="sku-all" style="float:right" onclick="addSkuAll()" title="Adds the SKU under the product on a copy of each finished photo, in a 'With SKU' folder. The finished photos are not changed.">Add SKU to finished photos</button></h3>
-        <div class="gallery" id="gallery"></div>
-      </div>
-    </div>
+    <details class="card fold" id="upnext" style="margin-top:16px"><summary>Up next <span class="count" id="queue-count"></span></summary>
+      <ol class="list" id="queue-list"></ol></details>
   </section>
 
-  <!-- ================= NEEDS YOUR EYES ================= -->
-  <section class="tab" id="tab-eyes">
-    <p class="intro">These photos stopped, and nothing was saved for them. Each card says why and what to do next.
-      A photo the tool <b>couldn't open</b> needs its file fixed first (copy it again from the original), then <b>Try again</b>.
-      For the others you can <b>Try again</b>, fix the photo by hand and press <b>Done, I fixed it</b>, or teach the tool with
-      <b>Give feedback &amp; mark areas</b> (paint where the piece is or what is wrong, and say why) or <b>Add my version…</b> (your own retouched photo of the same shot).</p>
-    <div class="row" style="margin:0 0 12px"><button class="btn" id="eyes-all" hidden onclick="retryAll()" title="Puts every photo on this list back in the queue">Try all again</button></div>
-    <div class="eyes-list" id="eyes-list"></div>
+  <!-- ================= EDIT ================= -->
+  <section class="tab" id="tab-edit">
+    <div id="inbox">
+      <p class="intro">Here is everything that needs you, and the place to touch a photo up by hand. Photos the tool was not sure of wait here, and so do
+        the ones it stopped on. To work on a photo that is already finished, press <b>Open in Edit</b> on its pair in Import.
+        Everything you do here teaches the tool.</p>
+      <div class="card empty" id="ib-empty" hidden>
+        <svg width="40" height="40"><use href="#i-check"/></svg>
+        Nothing needs you right now. The tool only brings you the photos it is not sure of.
+      </div>
+      <div id="ib-wait" hidden>
+        <h3 class="inbox-h">Waiting for your check <span class="count" id="ib-wait-n"></span>
+          <span class="spacer"></span>
+          <button class="btn small" onclick="finishWaiting()" title="Save them exactly as retouched, with no black reflection removed">Finish them all as they are</button></h3>
+        <div class="eyes-list" id="wait-list"></div>
+      </div>
+      <div id="ib-stop" hidden>
+        <h3 class="inbox-h">The tool stopped on these <span class="count" id="ib-stop-n"></span>
+          <span class="spacer"></span>
+          <button class="btn small" id="eyes-all" hidden onclick="retryAll()" title="Puts every photo on this list back in the queue">Try all again</button></h3>
+        <p class="muted" style="margin:0 0 12px;max-width:720px">Nothing was saved for these. A photo the tool <b>couldn't open</b> needs its file fixed first, then <b>Try again</b>.
+          For the others: <b>Try again</b>, fix the photo by hand and press <b>Done, I fixed it</b>, or teach the tool with <b>Tell the tool</b> (mark where the piece is or what is wrong) or <b>Add my version…</b>.</p>
+        <div class="eyes-list" id="eyes-list"></div>
+      </div>
+    </div>
+
+    <div class="rvp wb" id="rvp" hidden>
+      <div class="card sheet" role="region" aria-labelledby="rvp-title">
+        <header>
+          <button class="btn ghost" id="rvp-later" onclick="rvLater()" title="Back to the list of photos (Esc). Your marks are kept.">← Back to the list</button>
+          <h3 id="rvp-title">Remove black reflections</h3>
+          <span class="muted" id="rvp-which"></span>
+          <div class="spacer"></div>
+          <div class="segmented wb-mode" id="wb-mode" hidden role="group" aria-label="What to do with this photo">
+            <button id="wbm-fix" onclick="wbMode('fix')" title="Pick the black camera reflections to remove">Remove reflections</button>
+            <button id="wbm-mark" onclick="wbMode('mark')" title="Paint on the photo to show the tool what is wrong, what is fine, or where the piece is">Tell the tool</button>
+          </div>
+          <button class="btn small" id="wb-orig-btn" onclick="wbOriginal()" title="Show the original photo beside this one">Show original</button>
+        </header>
+        <div class="rvp-grid">
+          <div class="rvp-main">
+            <div class="rvp-tools">
+              <div class="seg" role="group" aria-label="Tool">
+                <button class="on" id="tool-pick" onclick="setTool('pick')" title="Tap a black to pick it, or drag a loop round one (P)">☝ Pick</button>
+                <button id="tool-paint" onclick="setTool('paint')" title="Paint exactly the area to remove (B)">🖌 Paint</button>
+                <button id="tool-move" onclick="setTool('move')" title="Drag to move the photo (H, or hold Space)">✋ Move</button>
+              </div>
+              <div class="seg labels" id="eyes-labels" role="group" aria-label="What a mark means" hidden></div>
+              <label class="brush" id="rvp-brushbox" hidden>Brush <input type="range" id="rvp-brush-size" min="6" max="90" value="22" oninput="setBrush(this.value)"></label>
+              <div class="spacer"></div>
+              <button class="btn small" onclick="zoomBy(1 / 1.4)" title="Zoom out (-)">−</button>
+              <span class="muted" id="rvp-zoom" style="min-width:44px;text-align:center">100%</span>
+              <button class="btn small" onclick="zoomBy(1.4)" title="Zoom in (+)">+</button>
+              <button class="btn small" onclick="viewReset()" title="The whole photo (0)">Fit</button>
+            </div>
+            <figure class="rvp-fig" id="rvp-fig" data-tool="pick" oncontextmenu="return false" onpointerdown="rvDown(event)" onpointermove="rvMove(event)" onpointerup="rvUp(event)" onpointercancel="rvCancel(event)" onpointerleave="brushHide()">
+              <div class="rvp-stage" id="rvp-stage">
+                <img id="rvp-img" alt="The photo" draggable="false">
+                <img id="rvp-detail" alt="" hidden draggable="false">
+                <svg id="rvp-svg" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
+                <div id="rvp-badges"></div>
+              </div>
+              <div class="rvp-brushcur" id="rvp-brush" hidden></div>
+            </figure>
+          </div>
+          <div class="rvp-col">
+            <div id="wb-orig" hidden><h4 style="margin:0 0 6px;font-size:12.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.04em">The original</h4><img id="wb-orig-img" alt="The original photo"></div>
+            <aside class="rvp-side" id="rvp-side">
+              <p>The <b style="color:#ff2bd6">pink</b> and <b style="color:#ffb020">amber</b> outlines are black patches that may be camera reflections; amber ones look like patches you removed before.
+                <b>Tap an outline to pick it</b>: it turns red and is removed. Leave the ones that are not reflections (an eye, an opening).</p>
+              <p>Missed one? <b>Tap the black patch</b> and it is outlined for you, or <b>drag a loop around it</b>. To choose the exact area yourself, zoom in
+                (<b>mouse wheel</b> or pinch) and use <b>Paint</b>. <b>Move</b> (or hold Space) drags the photo.</p>
+              <div id="rvp-list"></div>
+              <label class="switch"><input type="checkbox" id="rvp-hide" onchange="rvDraw()"> Hide the outlines</label>
+              <p class="muted" style="margin-top:12px">Nothing is saved until you press the button below.</p>
+            </aside>
+            <aside class="rvp-side" id="eyes-side" hidden>
+              <p id="eyes-reason" style="color:var(--warn)"></p>
+              <p>Choose what a mark means, then <b>paint</b> it on the photo (zoom in for fine parts; <b>Move</b> or Space drags the photo).
+                <b>The whole piece</b> tells the tool where the product is: <b>Save and try again</b> then edits it using your outline.
+                Everything you mark is saved with the photo and the tool learns from it.</p>
+              <h4>Your marks</h4>
+              <div id="eyes-marks"></div>
+              <h4>What is wrong</h4>
+              <div id="eyes-tags"></div>
+              <textarea id="eyes-note" placeholder="Anything to tell the tool? (optional)" oninput="eyesDraw()"></textarea>
+              <h4>Your own version</h4>
+              <p style="margin:0 0 6px" id="eyes-version-note">Retouched this one yourself? Add it: the tool learns the process and the result from your version.</p>
+              <img id="eyes-version-img" alt="Your version" hidden style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:6px">
+              <button class="btn" id="eyes-version" onclick="eyesVersion()">Add my version…</button>
+              <button class="btn primary" id="eyes-find" hidden onclick="eyesFind()" title="The original was moved: point at it, and a copy is kept">Find the original…</button>
+            </aside>
+          </div>
+        </div>
+        <div class="touch-bar">
+          <span id="rvp-msg" class="muted"></span><div class="spacer"></div>
+          <button class="btn" id="rvp-find" hidden onclick="rvFind()" title="The original was moved: point at it, and a copy is kept">Find the original…</button>
+          <button class="btn" id="rvp-giveup" hidden onclick="rvGiveUp()" title="Takes this photo to the stopped list so the check can go on to the next one">Move on to the next</button>
+          <button class="btn" id="rvp-skip" hidden onclick="rvSkip()" title="Leave this one waiting and go on to the next">Skip for now</button>
+          <button class="btn" id="rvp-undo" onclick="rvUndo()">Undo</button>
+          <button class="btn primary" id="eyes-fix" onclick="eyesSave(false, true)" hidden title="Saves your marks, then opens the reflections with the blacks you marked already outlined and picked">Fix the reflections I marked</button>
+          <button class="btn" id="eyes-retry" onclick="eyesSave(true)" hidden title="Saves your marks, then edits this photo again using the piece you outlined">Save and try again</button>
+          <button class="btn" id="rvp-preview" onclick="rvPreview()" title="Show the photo without the picked ones, before finishing">Show without them</button>
+          <button class="btn primary big" id="rvp-finish" onclick="rvFinish()">Finish this photo</button>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- ================= REVIEWS & LEARNING ================= -->
@@ -501,6 +660,25 @@
   <!-- ================= SETTINGS ================= -->
   <section class="tab" id="tab-settings">
     <div class="stack">
+      <div class="sec">Folders</div>
+      <div class="card">
+        <div class="label"><svg width="16" height="16"><use href="#i-folder"/></svg>Photos to edit</div>
+        <div class="path selectable" id="set-src">…</div>
+        <div class="hint">Every photo in this folder and its subfolders is edited, whatever it's called. Nothing needs to be copied here.</div>
+        <div class="row">
+          <button class="btn" onclick="chooseFolder('incoming_raw')">Change folder…</button>
+          <button class="btn ghost" onclick="openFolder('incoming_raw')">Open</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="label"><svg width="16" height="16"><use href="#i-out"/></svg>Finished photos (when kept in one folder)</div>
+        <div class="path selectable" id="set-out">…</div>
+        <div class="hint">Where to save finished photos is chosen in Import: next to the originals, or in one folder. This is the folder used for "One separate folder".</div>
+        <div class="row">
+          <button class="btn" onclick="chooseFolder('output_root')">Change folder…</button>
+          <button class="btn ghost" onclick="openFolder('output_root')">Open</button>
+        </div>
+      </div>
       <div class="card">
         <div class="label"><svg width="16" height="16"><use href="#i-eye"/></svg>Double-check against (optional)</div>
         <div class="path selectable" id="cat-path">…</div>
@@ -510,19 +688,19 @@
           <button class="btn ghost" onclick="openFolder('catalogue_masters')">Open</button>
         </div>
       </div>
+
+      <div class="sec">Automation</div>
       <div class="card">
-        <div class="label">Kept copies</div>
-        <p style="margin:0" id="vault-line">…</p>
-        <div class="hint">The app keeps a copy of each original it edits, and of each finished photo, in its own folder. That is why feedback, reviews and Fix reflections still work after you move, rename or delete the photos. Copies of photos finished long ago are removed by themselves.</div>
-        <div class="row">
-          <label class="switch" style="margin:0"><input type="checkbox" id="vault-keep" onchange="vaultSet(this.checked)"> Keep copies</label>
-          <button class="btn" onclick="vaultClear()" title="Removes the copies, except those of photos still waiting for a check or stopped">Clear kept copies</button>
-        </div>
+        <label class="switch" style="margin-top:0"><input type="checkbox" class="js-watch" onchange="setWatch(this.checked)"> Start new photos automatically</label>
+        <label class="switch"><input type="checkbox" class="js-review" onchange="setFinishReview(this.checked)"> Check the black reflections before a photo is finished (otherwise photos are finished straight away)</label>
+        <p style="margin:14px 0 0" id="auto-line">…</p>
+        <div class="hint" id="auto-rule">…</div>
       </div>
+
+      <div class="sec">Camera RAW</div>
       <div class="card">
-        <div class="label">Camera RAW</div>
         <p style="margin:0" id="raw-line">…</p>
-        <div class="hint">Edit the photos straight from the camera file (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2…). Each one is developed in memory to a plain photo first and then edited like any other; the RAW file itself is never changed. <b>New, and not yet checked against photos from your camera:</b> look at the first results (the check pop-up shows them) and, if they come out too dark or too light, move the brightness. If a camera JPEG has the same name beside a RAW, the RAW is the one edited.</div>
+        <div class="hint">Edit the photos straight from the camera file (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2…). Each one is developed in memory to a plain photo first and then edited like any other; the RAW file itself is never changed. <b>New, and not yet checked against photos from your camera:</b> look at the first results and, if they come out too dark or too light, move the brightness. If a camera JPEG has the same name beside a RAW, the RAW is the one edited.</div>
         <div class="row">
           <label class="switch" style="margin:0"><input type="checkbox" id="raw-on" onchange="rawSet()"> Edit camera RAW files</label>
           <label class="muted" for="raw-wb">White balance</label>
@@ -531,8 +709,48 @@
           <input type="number" id="raw-ev" min="-2" max="3" step="0.25" value="0" style="width:84px" onchange="rawSet()" title="In stops: +1 is twice as bright, -1 half"> <span class="muted">stops</span>
         </div>
       </div>
+
+      <div class="sec">Storage &amp; clean-up</div>
       <div class="card">
-        <div class="label">Updates</div>
+        <div class="label">What the tool keeps</div>
+        <div class="tbl" id="stor-work"></div>
+        <div class="hint" style="margin-top:10px">Kept for good (never cleared below): your reviews and marks, the photo bank studies, the pairs of raw and final photos, what the tool has learned from your fixes, and your settings.</div>
+        <div class="tbl" id="stor-learned"></div>
+        <div class="row">
+          <label class="switch" style="margin:0"><input type="checkbox" id="vault-keep" onchange="vaultSet(this.checked)"> Keep copies of originals and finished photos</label>
+          <span class="muted" id="vault-line"></span>
+          <button class="btn" onclick="vaultClear()" title="Removes the copies, except those of photos still waiting for a check or stopped">Clear kept copies</button>
+        </div>
+        <div class="hint">The copies are why feedback, reviews and the Edit tab still work after you move, rename or delete the photos. Copies of photos finished long ago are removed by themselves.</div>
+        <div class="row" style="margin-top:18px">
+          <button class="btn" id="clear-work-btn" onclick="clearWorkAsk()" title="Empties the lists and the work copies. Keeps everything the tool has learned and all your photos.">Clear all work data…</button>
+        </div>
+        <div class="confirm" id="clear-work-confirm" hidden>
+          <div id="clear-work-text"></div>
+          <div class="row"><button class="btn" style="border-color:var(--bad);color:var(--bad)" onclick="clearWorkYes()">Yes, clear it</button><button class="btn ghost" onclick="$('#clear-work-confirm').hidden = true">Cancel</button></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">Older copies of this tool</div>
+        <div class="hint" style="margin-top:0">Looks in the usual places (Applications, Downloads, Desktop, Documents) for older downloads of this app. Nothing is removed until you tick a copy and press the button, and it goes to the <span id="trash-name">Trash</span>, not away for good. This copy, and the tool's own data folder, are never listed.</div>
+        <div class="row"><button class="btn" id="copies-scan" onclick="scanCopies()">Look for older copies</button><span class="muted" id="copies-msg"></span></div>
+        <div id="copies-list" style="margin-top:8px"></div>
+        <div class="row" id="copies-act" hidden><button class="btn" id="copies-trash" onclick="trashCopies()">Move the ticked ones to the Trash</button></div>
+      </div>
+
+      <div class="sec">Components &amp; updates</div>
+      <div class="card">
+        <div class="label">This computer and the parts the tool needs</div>
+        <div class="row" style="margin-top:0">
+          <button class="btn" id="sys-btn" onclick="runSystemCheck()">Check this computer</button>
+          <button class="btn" id="self-btn" onclick="runSelfCheck()" title="Edits one made-up product through the real engine in a throwaway folder: about a minute">Run the self-check</button>
+          <span class="muted" id="sys-msg"></span>
+        </div>
+        <div id="sys-rows" style="margin-top:8px"></div>
+        <div class="note">The parts the tool needs (Python, OpenCV, NumPy and the rest) are packed inside the app and tested together, so they are not updated one by one: a newer part could change how photos come out. They move forward only with a new version of the app, below. "A newer one exists" is information, not something to install.</div>
+      </div>
+      <div class="card">
+        <div class="label">The app</div>
         <p style="margin:0">You're on version <b id="version">…</b></p>
         <div class="row">
           <button class="btn" onclick="checkUpdate()">Check for updates</button>
@@ -549,8 +767,8 @@
     <header>
       <h3 id="cmp-title"></h3>
       <div class="spacer"></div>
-      <button class="btn" id="cmp-fix" title="Remove black camera reflections: tap them, or paint exactly the area">Fix reflections</button>
-      <button class="btn" id="cmp-mark" title="Paint on the photo to show the tool what is wrong, what is fine, or where the piece is; then press Save feedback">Give feedback…</button>
+      <button class="btn primary" id="cmp-fix" title="Open this photo in the Edit tab: remove black camera reflections by hand">Edit this photo</button>
+      <button class="btn" id="cmp-mark" title="Open this photo in the Edit tab and paint on it to show the tool what is wrong, what is fine, or where the piece is">Tell the tool…</button>
       <button class="btn" id="cmp-mine-btn" title="Pick your own retouched photo of this shot: the tool learns the process and the result from it">Add my version…</button>
       <button class="btn" id="cmp-sku" title="Adds the SKU under the product on a copy of this photo, in a 'With SKU' folder">Add SKU</button>
       <button class="btn" id="cmp-open">Open photo</button>
@@ -574,79 +792,6 @@
         <button class="btn ok" onclick="saveReview('good')">Good as it is</button>
         <button class="btn primary" onclick="saveReview('needs_work')">Save review</button>
       </div>
-    </div>
-  </div>
-</div>
-
-<div class="modal rvp" id="rvp" hidden>
-  <div class="card sheet" role="dialog" aria-modal="true" aria-labelledby="rvp-title">
-    <header>
-      <h3 id="rvp-title">Check the black reflections</h3>
-      <span class="muted" id="rvp-which"></span>
-      <div class="spacer"></div>
-      <button class="btn ghost" id="rvp-later" onclick="rvLater()" title="Close this: the photos stay waiting for you">Later</button>
-    </header>
-    <div class="rvp-grid">
-      <div class="rvp-main">
-        <div class="rvp-tools">
-          <div class="seg" role="group" aria-label="Tool">
-            <button class="on" id="tool-pick" onclick="setTool('pick')" title="Tap a black to pick it, or drag a loop round one (P)">☝ Pick</button>
-            <button id="tool-paint" onclick="setTool('paint')" title="Paint exactly the area to remove (B)">🖌 Paint</button>
-            <button id="tool-move" onclick="setTool('move')" title="Drag to move the photo (H, or hold Space)">✋ Move</button>
-          </div>
-          <div class="seg labels" id="eyes-labels" role="group" aria-label="What a mark means" hidden></div>
-          <label class="brush" id="rvp-brushbox" hidden>Brush <input type="range" id="rvp-brush-size" min="6" max="90" value="22" oninput="setBrush(this.value)"></label>
-          <div class="spacer"></div>
-          <button class="btn small" onclick="zoomBy(1 / 1.4)" title="Zoom out (-)">−</button>
-          <span class="muted" id="rvp-zoom" style="min-width:44px;text-align:center">100%</span>
-          <button class="btn small" onclick="zoomBy(1.4)" title="Zoom in (+)">+</button>
-          <button class="btn small" onclick="viewReset()" title="The whole photo (0)">Fit</button>
-        </div>
-        <figure class="rvp-fig" id="rvp-fig" data-tool="pick" oncontextmenu="return false" onpointerdown="rvDown(event)" onpointermove="rvMove(event)" onpointerup="rvUp(event)" onpointercancel="rvCancel(event)" onpointerleave="brushHide()">
-          <div class="rvp-stage" id="rvp-stage">
-            <img id="rvp-img" alt="The retouched photo" draggable="false">
-            <img id="rvp-detail" alt="" hidden draggable="false">
-            <svg id="rvp-svg" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
-            <div id="rvp-badges"></div>
-          </div>
-          <div class="rvp-brushcur" id="rvp-brush" hidden></div>
-        </figure>
-      </div>
-      <aside class="rvp-side" id="rvp-side">
-        <p>The <b style="color:#ff2bd6">pink</b> and <b style="color:#ffb020">amber</b> outlines are black patches that may be camera reflections; amber ones look like patches you removed before.
-          <b>Tap an outline to pick it</b>: it turns red and is removed. Leave the ones that are not reflections (an eye, an opening).</p>
-        <p>Missed one? <b>Tap the black patch</b> and it is outlined for you, or <b>drag a loop around it</b>. To choose the exact area yourself, zoom in
-          (<b>mouse wheel</b> or pinch) and use <b>Paint</b>. <b>Move</b> (or hold Space) drags the photo.</p>
-        <div id="rvp-list"></div>
-        <label class="switch"><input type="checkbox" id="rvp-hide" onchange="rvDraw()"> Hide the outlines</label>
-        <p class="muted" style="margin-top:12px">Nothing is saved until you press the button below.</p>
-      </aside>
-      <aside class="rvp-side" id="eyes-side" hidden>
-        <p id="eyes-reason" style="color:var(--warn)"></p>
-        <p>Choose what a mark means, then <b>paint</b> it on the photo (zoom in for fine parts; <b>Move</b> or Space drags the photo).
-          <b>The whole piece</b> tells the tool where the product is: <b>Save and try again</b> then edits it using your outline.
-          Everything you mark is saved with the photo and the tool learns from it.</p>
-        <h4>Your marks</h4>
-        <div id="eyes-marks"></div>
-        <h4>What is wrong</h4>
-        <div id="eyes-tags"></div>
-        <textarea id="eyes-note" placeholder="Anything to tell the tool? (optional)" oninput="eyesDraw()"></textarea>
-        <h4>Your own version</h4>
-        <p style="margin:0 0 6px" id="eyes-version-note">Retouched this one yourself? Add it: the tool learns the process and the result from your version.</p>
-        <img id="eyes-version-img" alt="Your version" hidden style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:6px">
-        <button class="btn" id="eyes-version" onclick="eyesVersion()">Add my version…</button>
-        <button class="btn primary" id="eyes-find" hidden onclick="eyesFind()" title="The original was moved: point at it, and a copy is kept">Find the original…</button>
-      </aside>
-    </div>
-    <div class="touch-bar">
-      <span id="rvp-msg" class="muted"></span><div class="spacer"></div>
-      <button class="btn" id="rvp-find" hidden onclick="rvFind()" title="The original was moved: point at it, and a copy is kept">Find the original…</button>
-      <button class="btn" id="rvp-giveup" hidden onclick="rvGiveUp()" title="Takes this photo to Needs your eyes so the check can go on to the next one">Move on to the next</button>
-      <button class="btn" id="rvp-undo" onclick="rvUndo()">Undo</button>
-      <button class="btn primary" id="eyes-fix" onclick="eyesSave(false, true)" hidden title="Saves your marks, then opens Fix reflections with the blacks you marked already outlined and picked">Fix the reflections I marked</button>
-      <button class="btn" id="eyes-retry" onclick="eyesSave(true)" hidden title="Saves your marks, then edits this photo again using the piece you outlined">Save and try again</button>
-      <button class="btn" id="rvp-preview" onclick="rvPreview()" title="Show the photo without the picked ones, before finishing">Show without them</button>
-      <button class="btn primary big" id="rvp-finish" onclick="rvFinish()">Finish this photo</button>
     </div>
   </div>
 </div>
@@ -701,40 +846,68 @@ function showTab(name) {
   if (name === 'help' && !showTab.guide) api().get_naming_guide().then((g) => { $('#guide').innerHTML = g; showTab.guide = true; });
   if (name === 'learning') loadLearning();
   if (name === 'bank') loadBank();
-  if (name === 'settings') { loadVault(); loadRaw(); }
+  if (name === 'settings') loadSettings();
+  if (name === 'edit' && !rv.open) refresh();
 }
 document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
 // ---------------- state ----------------
+function autoText(st) {
+  const a = st.automation || {}, pct = Math.round(100 * (a.auto_p || 0.95));
+  if (!st.finish_review) return 'Automation: photos are finished straight away';
+  if (a.mode === 'auto') return `Automation: finishes by itself when it is ${pct}%+ sure of every reflection`;
+  if (a.mode === 'pick') return 'Automation: picks the reflections it is sure of, you confirm';
+  return "Automation: you check each photo's reflections";
+}
+function renderAutomation(st) {
+  const a = st.automation || {}, pct = Math.round(100 * (a.auto_p || 0.95)), pr = Math.round(100 * (a.precision || 0.95));
+  $('#auto-chip').textContent = autoText(st);
+  $('#auto-line').textContent = !st.finish_review ? 'Photos are finished straight away, without your check of the black reflections.'
+    : a.mode === 'auto' ? 'The tool finishes photos by itself when it is sure, and brings you the rest in Edit.'
+    : a.mode === 'pick' ? 'The tool picks the reflections it is sure of; you confirm each photo in Edit.'
+    : "You check every photo's reflections in Edit. The tool marks the likely ones and learns from what you do.";
+  $('#auto-rule').textContent = `The tool finishes a photo by itself only when it is at least ${pct}% sure of every black reflection on it, and only once replaying your own past decisions shows it would have been right ${pr}% of the time over at least ${a.min_n || 30} of them. Until then, everything it is unsure about waits for you in Edit.`;
+}
+function renderPreflight(st) {
+  const sep = st.output_location === 'separate_folder', pending = st.counts.pending || 0, cam = st.last_scan.camera_raw || 0, own = st.last_scan.already_finished || 0;
+  const items = [
+    [`Photos folder: ${folderName(st.folders.incoming_raw)}` + (pending ? ` (${plural(pending, 'photo', 'photos')} waiting)` : ''), false],
+    [sep ? `Finished photos go to one folder: ${folderName(st.folders.output_root)}` : 'Finished photos are saved next to the originals', false],
+    [autoText(st).replace('Automation: ', 'Reflections: '), false],
+  ];
+  if (cam) items.push([`${plural(cam, 'camera RAW file', 'camera RAW files')} found and left alone. To edit them, turn on Edit camera RAW files in Settings.`, true]);
+  if (own) items.push([`${plural(own, 'photo already has', 'photos already have')} a finished version (your own edit): skipped.`, false]);
+  items.push(['Name photos like PGB21-26-091_1 (SKU, then shot): that is how the tool finds the SKU and the catalogue photo to check against.', false]);
+  $('#preflight-list').replaceChildren(...items.map(([t, warn]) => h('li', { class: warn ? 'warn' : '' }, t)));
+  const notes = items.filter((x) => x[1]).length;
+  $('#pre-btn').classList.toggle('warn', !!notes);
+  $('#pre-btn').textContent = `Before you start${notes ? ` · ${plural(notes, 'note', 'notes')}` : ''} ${$('#preflight').hidden ? '▾' : '▴'}`;
+}
+function togglePre() { $('#preflight').hidden = !$('#preflight').hidden; if (state) renderPreflight(state); }
 function render(st) {
   state = st;
   const c = st.counts, pending = c.pending || 0, working = c.processing || 0;
-  const eyes = (c.exception || 0) + (c.failed || 0);
   $('#version-line').textContent = 'Version ' + st.version;
   $('#version').textContent = st.version;
-  $('#src-path').textContent = shortPath(st.folders.incoming_raw); $('#src-path').title = st.folders.incoming_raw;
-  $('#out-path').textContent = shortPath(st.folders.output_root); $('#out-path').title = st.folders.output_root;
-  $('#cat-path').textContent = shortPath(st.folders.catalogue_masters); $('#cat-path').title = st.folders.catalogue_masters;
-  $('#watch').checked = st.watch_folder;
-  renderSku(st.sku);
-  $('#finish-review').checked = st.finish_review;
-  document.querySelectorAll('.segmented button').forEach((b) => b.classList.toggle('on', b.dataset.where === st.output_location));
+  for (const [id, key] of [['#src-path', 'incoming_raw'], ['#set-src', 'incoming_raw'], ['#set-out', 'output_root'], ['#cat-path', 'catalogue_masters']]) {
+    $(id).textContent = shortPath(st.folders[key]); $(id).title = st.folders[key];
+  }
   const sep = st.output_location === 'separate_folder';
-  $('#separate-row').hidden = !sep;
+  $('#saving-to').textContent = sep ? shortPath(st.folders.output_root) : 'Next to each original photo';
+  $('#saving-to').title = sep ? st.folders.output_root : '';
+  document.querySelectorAll('.js-watch').forEach((x) => { x.checked = st.watch_folder; });
+  document.querySelectorAll('.js-review').forEach((x) => { x.checked = st.finish_review; });
+  renderSku(st.sku);
+  document.querySelectorAll('.where-seg button').forEach((b) => b.classList.toggle('on', b.dataset.where === st.output_location));
+  $('#out-change').hidden = !sep;
   $('#where-hint').textContent = sep
     ? 'All finished photos in one folder, in the same subfolders as the raws.'
     : 'Saved beside each original (RAW PGB21-26-091_1 becomes PGB21-26-091_1.webp), with Meta and Instagram sizes in subfolders.';
-
-  $('#n-waiting').textContent = pending;
-  $('#n-working').textContent = working;
-  $('#n-done').textContent = c.done || 0;
-  $('#n-eyes').textContent = eyes;
-  $('#n-already').textContent = st.last_scan.already_finished || 0;
   const cam = st.last_scan.camera_raw || 0;
   $('#cam-note').hidden = !cam;
-  if (cam) $('#cam-note').textContent = `${plural(cam, 'camera RAW file', 'camera RAW files')} found in this folder and left alone. To edit them, turn on Edit camera RAW files in Settings (or export them as JPEG, PNG, TIFF or WebP).`;
-  $('#eyes-badge').textContent = eyes; $('#eyes-badge').hidden = !eyes;
+  if (cam) $('#cam-note').textContent = `${plural(cam, 'camera RAW file', 'camera RAW files')} found and left alone: turn on Edit camera RAW files in Settings to edit them.`;
   $('#update-chip').hidden = !(st.update && st.update.update_available);
+  renderAutomation(st); renderPreflight(st);
   renderHero(st, pending, working);
 }
 
@@ -767,22 +940,16 @@ function renderHero(st, pending, working) {
     setRing(0, [h('div', {}, String(pending), h('small', {}, 'waiting'))]);
     title.textContent = st.paused ? 'Paused' : `${plural(pending, 'photo', 'photos')} ready to edit`;
     sub.textContent = st.paused ? `${plural(pending, 'photo is', 'photos are')} waiting in ${folder}.` : `From ${folder}, in folder and name order.`;
-    actions.replaceChildren(h('button', { class: 'btn primary big', onclick: start }, icon('i-play', 18), st.paused ? 'Continue' : 'Start editing'),
-      h('button', { class: 'btn', onclick: () => chooseFolder('incoming_raw') }, icon('i-folder'), 'Choose another folder…'));
+    actions.replaceChildren(h('button', { class: 'btn primary big', onclick: start }, icon('i-play', 18), st.paused ? 'Continue' : 'Start editing'));
     return;
   }
-  setRing(1, [icon('i-check', 44)]);
+  setRing(1, [icon('i-check', 34)]);
   title.textContent = 'All caught up';
   const s = st.last_scan;
   sub.textContent = st.watch_folder
     ? `Watching ${folder}: new photos start by themselves.`
-    : `Choose a folder of photos, or press Check folder to look in ${folder} again.`;
-  actions.replaceChildren(
-    h('button', { class: 'btn primary', onclick: () => chooseFolder('incoming_raw') }, icon('i-folder'), 'Choose a folder to edit…'),
-    h('button', { class: 'btn', onclick: choosePhotos }, 'Choose photos…'),
-    h('button', { class: 'btn', onclick: checkNow }, icon('i-refresh'), 'Check folder now'),
-    h('button', { class: 'btn ghost', onclick: () => openFolder('incoming_raw') }, 'Open folder'),
-  );
+    : `Choose a folder of photos above, or press Check folder to look in ${folder} again.`;
+  actions.replaceChildren(h('button', { class: 'btn', onclick: checkNow }, icon('i-refresh'), 'Check folder now'));
 }
 
 // ---------------- job lists ----------------
@@ -798,28 +965,99 @@ function renderJobs(j) {
       job.status === 'processing' ? h('span', { class: 'pill working' }, 'Editing') : h('span', { class: 'pill' }, 'Waiting'),
     )));
   }
+  renderBoard(j);
+  renderInbox(j);
+  renderBatch(j);
+}
 
+// The results board: the original on the left of each pair, the edited photo on the right.
+function pairTile(job) {
+  const key = [job.path, job.finished_at, job.review, job.to_check, job.auto_removed, job.mine].join('|');
+  if (tiles.has(key)) return tiles.get(key);
+  const before = h('div', { class: 'ph' }), after = h('div', { class: 'ph' });
+  const fill = (ph, which, alt, gone) => api().thumb(job.path, which, 300).then((src) =>
+    ph.replaceWith(src ? h('img', { src, alt }) : h('div', { class: 'ph missing' }, h('p', {}, gone))));
+  fill(before, 'raw', 'The original', 'The original is not where it was'); fill(after, 'finished', 'The edited photo', 'The finished photo is not where it was saved');
+  const badges = [];
+  if (job.to_check) badges.push(h('span', { class: 'badge2 check', title: `${plural(job.to_check, 'likely black reflection', 'likely black reflections')} the tool left for you: open it in Edit` }, `◐ ${job.to_check} to check`));
+  else if (job.auto_removed) badges.push(h('span', { class: 'badge2 good', title: `The tool was sure and removed ${plural(job.auto_removed, 'black reflection', 'black reflections')} by itself` }, `Auto · ${job.auto_removed} removed`));
+  else badges.push(h('span', { class: 'badge2 good', title: 'The tool found no black reflection to check.' + (job.align_conf != null ? ` Crop and alignment score: ${Math.round(100 * job.align_conf)}%.` : '') }, 'Clean'));
+  if (job.mine) badges.push(h('span', { class: 'badge2 mine', title: 'You added your own version of this photo' }, 'Your version'));
+  else if (job.review === 'good') badges.push(h('span', { class: 'badge2 good', title: 'You marked it good as it is' }, '✓ good'));
+  else if (job.review) badges.push(h('span', { class: 'badge2 mine', title: 'You reviewed it' }, '✎ reviewed'));
+  const tile = h('div', { class: 'tile pair', title: job.path },
+    h('button', { class: 'pair-imgs', onclick: () => openCompare(job.path), title: 'Look closer and review it' },
+      h('div', { class: 'side' }, before, h('i', {}, 'Original')), h('div', { class: 'side' }, after, h('i', {}, 'Edited'))),
+    h('div', { class: 'cap' }, h('span', { class: 'nm' }, job.finished_name || job.name), ...badges,
+      h('button', { class: 'btn small', onclick: () => openInEdit(job.path, 'fix'), title: 'Open this photo in the Edit tab' }, 'Open in Edit')));
+  tiles.set(key, tile);
+  return tile;
+}
+function renderBoard(j) {
   const g = $('#gallery');
-  if (!j.recent.length) {
-    g.replaceChildren(h('div', { class: 'empty', style: 'grid-column:1/-1' }, icon('i-image', 40), 'Finished photos will appear here'));
-  } else {
-    g.replaceChildren(...j.recent.map((job) => {
-      const key = job.path + '|' + job.finished_at + '|' + job.review + '|' + job.to_check;
-      if (!tiles.has(key)) {
-        const ph = h('div', { class: 'ph' });
-        const mark = job.review === 'good' ? h('span', { class: 'mark good', title: 'You marked it good' }, '✓')
-          : job.review ? h('span', { class: 'mark work', title: 'You reviewed it' }, '✎') : null;
-        const refl = job.to_check ? h('span', { class: 'mark refl', title: `${job.to_check} likely black reflection${job.to_check > 1 ? 's' : ''} to check: open it and press Fix reflections` }, `◐ ${job.to_check}`) : null;
-        const tile = h('button', { class: 'tile', title: job.path, onclick: () => openCompare(job.path) },
-          ph, h('div', { class: 'cap' }, mark, refl, job.finished_name || job.name));
-        api().thumb(job.path, 'finished', 260).then((src) => { if (src) ph.replaceWith(h('img', { src, alt: job.finished_name || job.name })); });
-        tiles.set(key, tile);
-      }
-      return tiles.get(key);
+  $('#res-count').textContent = j.recent.length ? `· ${j.recent.length}${j.recent.length === 120 ? '+' : ''}` : '';
+  $('#clear-btn').disabled = !j.recent.length;
+  $('#sku-all').hidden = !j.recent.length;
+  $('#hist-btn').hidden = !j.history;
+  $('#hist-btn').textContent = `${plural(j.history, 'earlier photo', 'earlier photos')} (cleared from the board)…`;
+  if (!j.recent.length) g.replaceChildren(h('div', { class: 'empty', style: 'grid-column:1/-1' }, icon('i-image', 40), 'Edited photos will appear here, beside their originals'));
+  else g.replaceChildren(...j.recent.map(pairTile));
+}
+function renderBatch(j) {
+  const done = j.recent.length, busy = !!(state && state.running) || j.queue.length > 0, need = (j.waiting || []).length + (j.needs_eyes || []).length;
+  const show = !busy && done > 0;
+  $('#batch-done').hidden = !show;
+  $('#needs-strip').hidden = show || !need;  // after a batch, one strip carries both the result and the way to Edit
+  $('#bd-open-edit').hidden = !need; $('#bd-clear').classList.toggle('primary', !need); $('#batch-done').classList.toggle('attn', !!need); $('#batch-done').classList.toggle('done', !need);
+  if (show) {
+    $('#bd-title').textContent = `Batch finished: ${plural(done, 'photo', 'photos')} edited`;
+    $('#bd-sub').textContent = need ? `${plural(need, 'photo needs', 'photos need')} you in Edit. Look at the results, then clear the queue for the next batch.` : 'Look through the results, then clear the queue for the next batch.';
+  }
+  if (renderBatch.wasBusy && !busy && done) toast(`Batch finished: ${plural(done, 'photo', 'photos')} edited` + (need ? `, ${need} need you` : ''));
+  renderBatch.wasBusy = busy;
+}
+async function clearQueue() {
+  const r = await api().clear_queue(); tiles.clear(); $('#hist').hidden = true;
+  toast(r.needs ? `Queue cleared. ${plural(r.needs, 'photo still needs', 'photos still need')} you in Edit.` : 'Queue cleared: ready for the next batch');
+  refresh();
+}
+async function toggleHistory() {
+  const box = $('#hist');
+  if (!box.hidden) { box.hidden = true; return; }
+  const r = await api().history(120);
+  box.replaceChildren(...(r.items.length ? r.items.map((i) => h('div', { class: 'hist-row', title: i.path, onclick: () => openCompare(i.path) },
+    h('span', {}, i.finished_name || i.name), h('span', { class: 'muted' }, i.finished_at ? new Date(i.finished_at * 1000).toLocaleString() : '')))
+    : [h('p', { class: 'muted' }, 'Nothing earlier.')]),
+    ...(r.total > r.items.length ? [h('p', { class: 'muted' }, `Showing the newest ${r.items.length} of ${r.total}.`)] : []));
+  box.hidden = false;
+}
+function openOutput() { openFolder(state && state.output_location === 'separate_folder' ? 'output_root' : 'incoming_raw'); }
+
+// The Edit inbox: photos waiting for the reflection check, and photos the tool stopped on.
+function renderInbox(j) {
+  const w = j.waiting || [], st = j.needs_eyes || [], n = w.length + st.length;
+  $('#edit-badge').textContent = n; $('#edit-badge').hidden = !n;
+  $('#ib-empty').hidden = !!n; $('#ib-wait').hidden = !w.length; $('#ib-stop').hidden = !st.length;
+  $('#ib-wait-n').textContent = w.length ? `· ${w.length}` : ''; $('#ib-stop-n').textContent = st.length ? `· ${st.length}` : '';
+  if (n) {
+    $('#needs-title').textContent = `${plural(n, 'photo needs', 'photos need')} you`;
+    $('#needs-sub').textContent = [w.length ? `${w.length} waiting for your check of the black reflections` : '', st.length ? `${st.length} the tool stopped on` : ''].filter(Boolean).join(' · ');
+  }
+  const key = w.map((x) => x.path + ':' + x.to_check).join('|');
+  if (renderInbox.key !== key) {
+    renderInbox.key = key;
+    $('#wait-list').replaceChildren(...w.map((job) => {
+      const ph = h('div', { class: 'ph' });
+      api().thumb(job.path, 'raw', 260).then((src) => { if (src) ph.replaceWith(h('img', { src, alt: job.name })); });
+      return h('div', { class: 'card eye' }, ph, h('div', {},
+        h('div', { class: 'file' }, job.name), h('div', { class: 'where' }, job.folder || folderName(state && state.folders.incoming_raw)),
+        h('div', { class: 'why' }, job.to_check ? `${plural(job.to_check, 'likely black reflection', 'likely black reflections')} to check before it is saved` : 'Retouched: look it over before it is saved'),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn primary', onclick: () => openWait(job.path) }, 'Check the reflections'),
+          h('button', { class: 'btn', onclick: () => openEyes(job.path, 'raw', 'waiting'), title: 'Paint on the photo to show the tool what is wrong' }, 'Tell the tool…'))));
     }));
   }
-  renderEyes(j.needs_eyes);
-  renderWaiting(j.waiting || []);
+  renderEyes(st);
 }
 
 function renderEyes(items) {
@@ -828,17 +1066,14 @@ function renderEyes(items) {
   if (renderEyes.key === key) return;  // unchanged: don't reload thumbnails
   renderEyes.key = key;
   $('#eyes-all').hidden = items.length < 2;
-  if (!items.length) {
-    list.replaceChildren(h('div', { class: 'card empty' }, icon('i-check', 40), 'Nothing needs your eyes right now.'));
-    return;
-  }
+  if (!items.length) { list.replaceChildren(); return; }
   list.replaceChildren(...items.map((job) => {
     const ph = h('div', { class: 'ph' });
     api().thumb(job.path, 'raw', 260).then((src) => { if (src) ph.replaceWith(h('img', { src, alt: job.name })); });
     const unreadable = job.kind === 'unreadable', crashed = job.kind === 'crashed';
     // A photo that can't be read has nothing to mark and no version to compare: only what can fix it is offered.
     const btns = [
-      unreadable ? null : h('button', { class: 'btn primary', onclick: () => openEyes(job.path, 'raw'), title: 'Paint on the photo to show the tool what is wrong or where the piece is, and tell it why' }, 'Give feedback & mark areas'),
+      unreadable ? null : h('button', { class: 'btn primary', onclick: () => openEyes(job.path, 'raw'), title: 'Paint on the photo to show the tool what is wrong or where the piece is, and tell it why' }, 'Tell the tool…'),
       unreadable ? null : h('button', { class: 'btn', onclick: () => needsVersion(job.path), title: 'Pick your own retouched photo of this shot: the tool learns the process and the result' }, 'Add my version…'),
       h('button', { class: unreadable || crashed ? 'btn primary' : 'btn', onclick: () => act(api().retry(job.path), 'Back in the queue') }, icon('i-refresh'), 'Try again'),
       crashed ? h('button', { class: 'btn', onclick: () => showTab('feedback') }, 'Send the log…') : null,
@@ -881,8 +1116,8 @@ async function findOriginal(path, then) {  // the original was moved: Sanal poin
 let cmpPath = null;
 async function openCompare(path) {
   cmpPath = path;
-  $('#cmp-fix').onclick = () => openFix(path);
-  $('#cmp-mark').onclick = () => openEyes(path, 'finished');
+  $('#cmp-fix').onclick = () => openInEdit(path, 'fix');
+  $('#cmp-mark').onclick = () => openInEdit(path, 'mark');
   $('#cmp-mine-btn').onclick = () => addVersion();
   $('#cmp-title').textContent = path.split(/[\\/]/).pop();
   for (const id of ['#cmp-before', '#cmp-after']) $(id).replaceWith(h('div', { class: 'ph', id: id.slice(1) }));
@@ -898,7 +1133,7 @@ async function openCompare(path) {
   if (r.after) $('#cmp-after').replaceWith(h('img', { src: r.after, id: 'cmp-after', alt: 'After' }));
   else $('#cmp-after').replaceWith(h('div', { class: 'ph missing', id: 'cmp-after' }, h('p', {}, r.after_why)));
   $('#cmp-after-name').textContent = r.finished_name;
-  $('#cmp-fix').textContent = r.to_check ? `Fix reflections (${r.to_check} found)` : 'Fix reflections';
+  $('#cmp-fix').textContent = r.to_check ? `Edit this photo (${r.to_check} to check)` : 'Edit this photo';
   $('#cmp-check').textContent = r.fidelity
     ? `Double-checked against the catalogue photo: same product, ${Math.round(r.fidelity.coverage * 100)}% of it covered.`
     : 'No catalogue photo of this shot to double-check against.';
@@ -1064,7 +1299,7 @@ function renderLearning(s) {
   const f = s.finder;
   $('#lr-finder').textContent = f && f.photos
     ? `${f.fixed} of ${f.shown} outlines you fixed · ${f.missed} reflections you found yourself · ${f.photos} photos`
-    : 'Nothing yet: open a photo marked ◐ and press Fix reflections.';
+    : 'Nothing yet: open a photo marked ◐ in Edit and pick its reflections.';
   const L = s.reflections, pct = (g) => g.n ? `${g.right} of ${g.n} right (${Math.round(100 * g.precision)}%)` : 'nothing rated that high yet';
   $('#lr-learned').replaceChildren(...(L && L.photos ? [
     h('p', { style: 'margin:0 0 6px' }, `Learned from ${L.outlines} patches in ${plural(L.photos, 'photo', 'photos')}: you removed ${L.removed}` +
@@ -1078,7 +1313,7 @@ function renderLearning(s) {
     h('p', { style: 'margin:0 0 6px' }, `${plural(P.areas, 'mark', 'marks')} on ${plural(P.photos, 'photo', 'photos')}` + (P.by_label.length ? ': ' + P.by_label.map((b) => `${b.n} ${b.label.toLowerCase()}`).join(', ') : '') + '.'),
     P.outline_match != null ? h('p', { style: 'margin:0 0 6px' }, `Where you outlined the whole piece, the tool's own find of it overlapped yours by ${Math.round(100 * P.outline_match)}% (typical).`) : null,
     h('p', { style: 'margin:0' }, 'Your marks, notes and versions are saved with each photo. A photo you outlined is edited again on your outline; your versions teach framing, and travel in Send reviews for the next update.'),
-  ].filter(Boolean) : [h('p', { style: 'margin:0' }, 'Nothing yet. On a photo in Needs your eyes, or in a finished photo\'s Mark areas, paint what is wrong or where the piece is.')]));
+  ].filter(Boolean) : [h('p', { style: 'margin:0' }, 'Nothing yet. In the Edit tab, paint what is wrong or where the piece is.')]));
   $('#lr-changes').replaceChildren(...(s.changes.length ? s.changes.map((c) => h('div', { class: 'change' },
     h('div', { class: 'what' }, h('b', {}, c.what), h('span', {}, new Date(c.ts * 1000).toLocaleString() + (c.undone ? ' · undone' : '')))))
     : [h('p', { class: 'muted' }, 'No changes yet.')]));
@@ -1097,52 +1332,86 @@ function closeModal() { $('#modal').hidden = true; }
 
 // ---------------- check the black reflections before a photo is finished ----------------
 // The same window serves two jobs: the photos waiting for their check (one after the other), and
-// "Fix reflections" on one finished photo (rv.single). Zoom, move and paint work in both.
+// "Open in Edit" on one finished photo (rv.single). Zoom, move and paint work in both.
 const rv = { open: false, later: false, busy: false, cands: [], sel: new Set(), fixes: 0, done: 0, count: 0, single: null, mode: 'suggest', eyes: null };
 const EYES_COL = { problem: '#ff3c3c', reflection: '#ff2bd6', keep: '#50c850', piece: '#28a0ff' };
 const view = { z: 1, tx: 0, ty: 0 }, ZMAX = 10;
 let tool = 'pick', brush = 22, spaceDown = false, panning = null, stroke = null, detailTimer = 0, detailTok = 0;
-function renderWaiting(w) {
-  $('#wait-banner').hidden = !w.length;
-  if (w.length) {
-    $('#wait-title').textContent = `${plural(w.length, 'photo is', 'photos are')} waiting for your check`;
-    $('#wait-sub').textContent = 'Retouched but not saved yet. Pick the black reflections to remove; then every size is written.';
-  }
-  if (w.length > rv.count) rv.later = false;  // a new one arrived
-  rv.count = w.length;
-  if (w.length && !rv.open && !rv.later && $('#modal').hidden) openReviewPopup();
+// The workbench: the old pop-up window, now the Edit tab itself. wb.kind says what the photo is: waiting (held for its check),
+// finished (done, opened from Import) or stopped (the tool could not finish it).
+const wb = { kind: null, path: null };
+function wbShow(on) {
+  $('#rvp').hidden = !on; $('#inbox').hidden = on;
+  if (on) { $('#wb-orig').hidden = true; $('#wb-orig-btn').textContent = 'Show original'; }
+}
+function wbModeUI() {
+  $('#wb-mode').hidden = !wb.kind || wb.kind === 'stopped';
+  $('#wbm-fix').classList.toggle('on', !rv.eyes); $('#wbm-mark').classList.toggle('on', !!rv.eyes);
+  $('#rvp-skip').hidden = !!rv.eyes || !!rv.single || wb.kind !== 'waiting';
+}
+async function wbLeave() {  // whatever is open is closed quietly (marks are kept as drafts, a touch-up session is closed)
+  if (!rv.open) return;
+  if (!rv.eyes) api().touchup_close();
+  rvClose(null, true);
+}
+async function openWait(path) {
+  await wbLeave(); showTab('edit');
+  rv.skip = new Set(); rv.pick = path;
+  await openReviewPopup();
+}
+async function openInEdit(path, mode) {  // a finished photo, from Import or the compare window
+  closeModal(); await wbLeave(); showTab('edit');
+  return mode === 'mark' ? openEyes(path, 'finished') : openFix(path);
+}
+async function wbMode(m) {
+  if (rv.busy || !wb.path || (m === 'mark') === !!rv.eyes) return;
+  const p = wb.path, k = wb.kind;
+  await wbLeave();
+  if (m === 'mark') return openEyes(p, k === 'finished' ? 'finished' : 'raw', k);
+  if (k === 'waiting') { rv.skip = new Set(); rv.pick = p; return openReviewPopup(); }
+  return openFix(p);
+}
+async function wbOriginal() {
+  const box = $('#wb-orig');
+  if (!box.hidden) { box.hidden = true; $('#wb-orig-btn').textContent = 'Show original'; return; }
+  const src = wb.path && await api().thumb(wb.path, 'raw', 700);
+  if (!src) return toast('The original is not available any more');
+  $('#wb-orig-img').src = src; box.hidden = false; $('#wb-orig-btn').textContent = 'Hide original';
+}
+async function rvSkip() {  // leave this one waiting, go on to the next
+  if (rv.busy || !rv.skip || !wb.path) return;
+  api().touchup_close(); rv.skip.add(wb.path); await rvNext();
 }
 async function openReviewPopup() {
   if (rv.open) return;
-  rv.open = true; rv.later = false; rv.done = 0; rv.single = null; rv.sel = new Set(); rv.cands = []; rv.fixes = 0;
-  $('#rvp').hidden = false;
+  rv.open = true; rv.done = 0; rv.single = null; rv.sel = new Set(); rv.cands = []; rv.fixes = 0; wb.kind = 'waiting'; rv.skip = rv.skip || new Set();
+  showTab('edit'); wbShow(true); setTool('pick');
   await rvNext();
 }
-async function openFix(path, marked) {  // "Fix reflections" on a finished photo: this window, for that one photo; `marked`: with the blacks he painted in the marking window already picked
+async function openFix(path, marked) {  // a finished photo: remove its black reflections; `marked`: with the blacks he painted already picked
   if (rv.open) return;
-  rv.open = true; rv.done = 0; rv.single = path; rv.marked = !!marked; rv.sel = new Set(); rv.cands = []; rv.fixes = 0;  // rv.later stays: a check he put off does not pop up again
-  $('#rvp').hidden = false;
+  rv.open = true; rv.done = 0; rv.single = path; rv.marked = !!marked; rv.sel = new Set(); rv.cands = []; rv.fixes = 0; wb.kind = 'finished'; wb.path = path;
+  showTab('edit'); wbShow(true); setTool('pick');
   await rvNext();
 }
 function rvFailedReset() { rv.failed = null; $('#rvp-find').hidden = $('#rvp-giveup').hidden = true; }
-function rvClose(msg) {
+function rvClose(msg, quiet) {
   rvFailedReset();
-  const back = (rv.single || rv.eyes) && !$('#modal').hidden;
-  $('#rvp').hidden = true; rv.open = false; rv.single = null; rv.marked = false;
+  wbShow(false); rv.open = false; rv.single = null; rv.marked = false; wb.path = null; wb.kind = null;
   if (rv.eyes) { rv.eyes = null; eyesMode(false); }
+  if (quiet) return;
   if (msg) toast(msg);
   refresh();
-  if (back && cmpPath) openCompare(cmpPath);
 }
-function rvLater() {
+function rvLater() {  // back to the list
   const E = rv.eyes;
-  if (E) {  // marking: closing throws the unsaved marks away, so ask once
+  if (E) {  // marking: the marks are kept as a draft, but an unsaved set is worth one warning
     if ((E.strokes.length !== E.savedN || $('#eyes-note').value.trim() !== (E.savedNote || '')) && !E.warned) {
-      E.warned = true; return rvState('You have marks that are not saved. Press Close again to leave: they are kept and come back when you open this photo again. Or press Save feedback.');
+      E.warned = true; return rvState('You have marks that are not saved. Press Back again to leave: they are kept and come back when you open this photo again. Or press Save feedback.');
     }
     return rvClose();
   }
-  api().touchup_close(); rv.later = true; rvClose();
+  api().touchup_close(); rvClose();
 }
 async function rvNext() {
   let path;
@@ -1150,16 +1419,18 @@ async function rvNext() {
     if (rv.done) return rvClose();
     path = rv.single; $('#rvp-which').textContent = path.split(/[\\/]/).pop();
   } else {
-    const w = (await api().list_jobs()).waiting;
+    const all = (await api().list_jobs()).waiting, w = all.filter((x) => !rv.skip.has(x.path));
     if (!w.length) return rvClose(rv.done ? `All checked: ${plural(rv.done, 'photo', 'photos')} finished` : null);
-    path = w[0].path; $('#rvp-which').textContent = `Photo ${rv.done + 1} of ${rv.done + w.length} · ${w[0].name}`;
+    const first = w.find((x) => x.path === rv.pick) || w[0]; rv.pick = null;
+    path = first.path; $('#rvp-which').textContent = `Photo ${rv.done + 1} of ${rv.done + w.length} · ${first.name}`;
   }
-  $('#rvp-later').textContent = rv.single ? 'Close' : 'Later';
-  rv.sel = new Set(); rv.cands = []; rv.fixes = 0; rv.failed = null; viewReset();
+  wb.path = path; wbShow(true);
+  $('#rvp-title').textContent = 'Remove black reflections';
+  rv.sel = new Set(); rv.cands = []; rv.fixes = 0; rv.failed = null; viewReset(); wbModeUI();
   $('#rvp-find').hidden = $('#rvp-giveup').hidden = true;
   $('#rvp-img').removeAttribute('src'); detailHide(); rvDraw(); rvState('Getting the photo ready…');
   const r = await (rv.single && rv.marked ? api().touchup_open_marked(path) : api().touchup_open(path));
-  if (!r.ok) {  // never a dead end: find the original, or move this photo to Needs your eyes and go on
+  if (!r.ok) {  // never a dead end: find the original, or move this photo to the stopped list and go on
     rv.failed = path; $('#rvp-find').hidden = !r.can_relink; $('#rvp-giveup').hidden = !!rv.single;
     return rvState(r.why);
   }
@@ -1172,7 +1443,7 @@ async function rvNext() {
 async function rvFind() { if (rv.failed) await findOriginal(rv.failed, () => rvNext()); }
 async function rvGiveUp() {
   if (!rv.failed) return;
-  await api().touchup_give_up(rv.failed); rv.failed = null; toast('Moved to Needs your eyes'); await rvNext();
+  await api().touchup_give_up(rv.failed); rv.failed = null; toast('Moved to the stopped list'); await rvNext();
 }
 function setImage(src) { $('#rvp-img').src = src; detailHide(); detailSoon(); }
 function rvState(msg) {
@@ -1225,21 +1496,23 @@ function rvDraw() {
 }
 function rvToggle(id) { rv.sel.has(id) ? rv.sel.delete(id) : rv.sel.add(id); rvDraw(); rvState(); }
 
-// ---- marking a photo: Needs your eyes (the original) or a finished photo (the result). Same window, zoom and brush.
+// ---- marking a photo: a stopped one (the original) or a finished photo (the result). Same window, zoom and brush.
 function eyesMode(on) {
   rvFailedReset();
   $('#rvp').classList.toggle('eyes', on);
   for (const id of ['#rvp-side']) $(id).hidden = on;
   for (const id of ['#eyes-side', '#eyes-labels']) $(id).hidden = !on;
   $('#tool-pick').hidden = on; $('#rvp-preview').hidden = on; $('#eyes-retry').hidden = true; $('#eyes-fix').hidden = true; $('#rvp-undo').textContent = 'Undo';
-  $('#rvp-title').textContent = on ? 'Mark the photo' : 'Check the black reflections';
-  $('#rvp-later').textContent = on || rv.single ? 'Close' : 'Later';
+  $('#rvp-title').textContent = on ? 'Tell the tool' : 'Remove black reflections';
+  wbModeUI();
 }
-async function openEyes(path, which = 'raw') {
-  if (rv.open) return;
-  rv.open = true; rv.single = null; rv.sel = new Set(); rv.cands = []; rv.fixes = 0;  // rv.later stays: a check he put off does not pop up again after marking
+async function openEyes(path, which = 'raw', kind) {
+  if (rv.open) await wbLeave();
+  rv.open = true; rv.single = null; rv.sel = new Set(); rv.cands = []; rv.fixes = 0;
+  wb.kind = kind || (which === 'finished' ? 'finished' : 'stopped'); wb.path = path;
+  showTab('edit');
   rv.eyes = { path, which, strokes: [], savedN: 0, savedNote: '', label: which === 'raw' ? 'piece' : 'problem', tags: new Set(), labels: {}, tagNames: {}, warned: false };
-  $('#rvp').hidden = false; eyesMode(true);
+  wbShow(true); eyesMode(true);
   $('#rvp-which').textContent = path.split(/[\\/]/).pop() + (which === 'finished' ? ' · the finished photo' : ' · the original');
   viewReset(); $('#rvp-img').removeAttribute('src'); detailHide(); eyesDraw(); rvState('Getting the photo ready…');
   let r;
@@ -1501,8 +1774,9 @@ $('#rvp-fig').addEventListener('wheel', (e) => {
 }, { passive: false });
 document.addEventListener('keydown', (e) => {
   const typing = /^(TEXTAREA|INPUT)$/.test(e.target.tagName) && e.target.type !== 'range';
-  if (e.key === 'Escape') { if (rv.open) rvLater(); else closeModal(); return; }
-  if (!rv.open || typing) return;
+  const onEdit = $('#tab-edit').classList.contains('active');
+  if (e.key === 'Escape') { if (!$('#modal').hidden) closeModal(); else if (rv.open && onEdit) rvLater(); return; }
+  if (!rv.open || typing || !onEdit) return;
   if (e.key === 'Enter' && !rv.busy && !$('#rvp-finish').disabled && e.target.tagName !== 'BUTTON') rvFinish();
   else if (e.key === '+' || e.key === '=') zoomBy(1.4);
   else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.4);
@@ -1588,6 +1862,70 @@ async function rawSet() {
   loadRaw(); refresh();
 }
 async function vaultSet(on) { await api().vault_set(on); loadVault(); toast(on ? 'Copies are kept' : 'Copies are no longer kept'); }
+function loadSettings() {
+  loadVault(); loadRaw(); loadStorage();
+  $('#trash-name').textContent = /Windows/.test(navigator.userAgent) ? 'Recycle Bin' : 'Trash';
+}
+const mb = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b >= 1e3 ? Math.round(b / 1e3) + ' KB' : b + ' B';
+let stor = null;
+async function loadStorage() {
+  stor = await api().storage_get();
+  const row = (k, v, cls) => [h('span', { class: 'k ' + (cls || '') }, k), h('span', { class: 'v ' + (cls || '') }, v)];
+  $('#stor-work').replaceChildren(...stor.work.flatMap((w) => row(w.label, mb(w.bytes))), ...row('Cleared by "Clear all work data"', mb(stor.work_bytes), 'sum'));
+  $('#stor-learned').replaceChildren(...stor.learned.flatMap((w) => row(w.label, mb(w.bytes))));
+}
+async function clearWorkAsk() {
+  await loadStorage(); const j = stor.jobs;
+  $('#clear-work-text').textContent = `This clears ${mb(stor.work_bytes)} of work data and forgets the lists: ${plural(j.waiting, 'photo', 'photos')} waiting, ${plural(j.stopped, 'photo', 'photos')} stopped, and ${plural(j.finished, 'finished photo', 'finished photos')} on the board and in its history. Your photos and the finished photos stay exactly where they are. Everything the tool has learned (reviews, marks, the photo bank, your fixes) is kept. Photos still in your folder that have no finished photo yet are picked up again on the next check.`;
+  $('#clear-work-confirm').hidden = false;
+}
+async function clearWorkYes() {
+  $('#clear-work-confirm').hidden = true;
+  const r = await api().work_clear();
+  if (!r.ok) return toast(r.why);
+  toast(`Cleared ${mb(r.freed)}` + (r.skipped.length ? `; left alone because they are not in the tool's own folder: ${r.skipped.join(', ')}` : ''));
+  tiles.clear(); renderEyes.key = null; renderInbox.key = null; loadStorage(); loadVault(); refresh();
+}
+async function scanCopies() {
+  $('#copies-msg').textContent = 'Looking…'; $('#copies-scan').disabled = true;
+  try {
+    const r = await api().old_copies_scan();
+    $('#copies-msg').textContent = r.copies.length ? `Found ${plural(r.copies.length, 'copy', 'copies')} (this one is version ${r.current}). Older ones are ticked.` : 'No other copy found: this is the only one.';
+    $('#copies-list').replaceChildren(...r.copies.map((c) => h('label', { class: 'copy-row' },
+      h('input', { type: 'checkbox', value: c.path, checked: c.older }),
+      h('div', {}, h('div', {}, `${c.version ? 'Version ' + c.version : 'Version unknown'} · ${{ app: 'app', zip: 'download (zip)', folder: 'download folder' }[c.kind]}` + (c.newer ? ' · newer than this one' : c.same ? ' · same version as this one' : '')),
+        h('div', { class: 'p selectable' }, c.path)),
+      h('div', { class: 'muted' }, mb(c.bytes) + (c.modified ? ' · ' + new Date(c.modified * 1000).toLocaleDateString() : '')))));
+    $('#copies-act').hidden = !r.copies.length;
+  } finally { $('#copies-scan').disabled = false; }
+}
+async function trashCopies() {
+  const paths = [...document.querySelectorAll('#copies-list input:checked')].map((i) => i.value);
+  if (!paths.length) return toast('Tick the copies to remove first');
+  const r = await api().old_copies_trash(paths), where = $('#trash-name').textContent;
+  toast(r.done.length ? `${plural(r.done.length, 'copy', 'copies')} moved to the ${where}` + (r.failed.length ? `; ${r.failed.length} could not be moved` : '') : (r.failed[0] ? r.failed[0].why : 'Nothing was moved'));
+  scanCopies();
+}
+async function runSystemCheck() {
+  $('#sys-btn').disabled = true; $('#sys-msg').textContent = 'Checking (it asks the internet for newer versions)…';
+  try {
+    const r = await api().system_check();
+    $('#sys-rows').replaceChildren(...r.rows.map((x) => h('div', { class: 'check-row' }, h('span', { class: 'dot ' + x.status }), h('span', {}, x.label), h('span', { class: 'd selectable' }, x.detail))));
+    $('#sys-msg').textContent = r.worst === 'ok' ? 'Everything the tool needs is here.' : r.worst === 'warn' ? 'It works, with something worth a look.' : 'Something the tool needs is missing or blocked.';
+  } finally { $('#sys-btn').disabled = false; }
+}
+async function runSelfCheck() {
+  const r = await api().self_check_start();
+  if (!r.ok) return toast(r.why);
+  $('#self-btn').disabled = true; $('#sys-msg').textContent = 'Self-check running: one made-up product through the real engine…';
+  const poll = async () => {
+    const s = await api().self_check_state();
+    if (s.running) return setTimeout(poll, 1500);
+    $('#self-btn').disabled = false;
+    $('#sys-msg').textContent = s.pass ? `Self-check passed (${s.secs} s).` : `Self-check failed: ${s.line || 'no reason given'}`;
+  };
+  setTimeout(poll, 1500);
+}
 async function vaultClear() {
   const v = await api().vault_clear(); loadVault();
   toast(v.removed ? `Removed ${plural(v.removed, 'copy', 'copies')}` : 'Nothing to remove');
