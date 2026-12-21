@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.18.0 — hand tools in the Edit tab (2026-12-19)
+
+Step 2 of the UI redesign (spec: `docs/ui-redesign-plan.md`), on top of 0.17.0. Every tool works on the photo
+open in the Edit tab and every step can be undone; every action is written to the learning log.
+
+- **Magic picker** (M): tap one black, the blacks on the piece that look like it are outlined and picked too
+  (the automatic finder, a little looser, kept to about the same darkness and size; a *look-alike range* slider).
+- **Selection**: *Pick all / none / invert*, *Grow / Shrink* the picked outlines, **Eraser** (E) takes a painted part out of
+  an outline. (Feathering is not a separate tool: the rebuild already blends its edge.)
+- **Heal brush** (J): paint any spot on the piece and it is rebuilt from the gold around it (no judging of darkness).
+- **Keep brush** (K): paint what must be left alone; outlines mostly inside it are dropped, nothing there can be picked
+  or healed. Shown as a blue dashed area; Undo brings it back.
+- **Clone stamp** (S): click the part to copy from (Alt-click picks another source), then paint where it should go.
+- **Colour tool** (C): hue, colourfulness and lightness under the brush, by hand. **Manual only: it is logged with
+  `learn: false` and is never learned into the automatic colour.**
+- **Learning records**: `touchup` log entries gain `actions` (tool, where and how big as shares of the view, the
+  settings, how many it picked or dropped). Magic picks and keep areas also feed the existing reflection model through
+  the usual `marks` (picked, left alone); heal, clone and the rest are recorded from day one and used only once a replay
+  proves them.
+- New: `src/image_engine/edittools.py`, `Api.touchup_similar / touchup_adjust / touchup_erase / touchup_keep /
+  touchup_heal / touchup_clone / touchup_colour`; `tests/test_edit_tools.py`. Saving counts only steps that changed the
+  picture ("Nothing fixed yet" for an outline-only session); the Undo button follows every step.
+- Not in this step (step 3): blend, smudge, soften, frame and floor nudges, learning from saved finals.
+- Not proven: the tools on a Mac and in Sanal's hands; Heal / Clone / Colour on a wide range of real pieces (checked on
+  Sanal's 15 real photos and synthetic pieces only).
+
 ## 0.17.0 — Import and Edit tabs, a revamped Settings (2026-12-18)
 
 The owner's UI brief (spec: `docs/ui-redesign-plan.md`). Step 1 of 3: the screens. The editing

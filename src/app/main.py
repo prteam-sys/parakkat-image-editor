@@ -669,9 +669,10 @@ class Api:
                                    trace="".join(traceback.format_exc().splitlines(True)[-6:]))
             state = {"mode": "suggest"}
         self._touch = {"path": path, "stack": [canvas], "product": product, "crop": (x0, y0, side),
-                       "size": size, "clicks": [], "found": found, "marks": [set(range(len(found)))], "batch": []}
+                       "size": size, "clicks": [], "found": found, "marks": [set(range(len(found)))], "batch": [],
+                       "changed": [], "keeps": [None], "actions": [], "fixed": [set()], "undos": []}
         cands = self._touch_cands()
-        return {"ok": True, "image": self._touch_view(), "fixes": 0, "marks": self._touch_marks(), "cands": cands,
+        return {"ok": True, "image": self._touch_view(), "fixes": 0, "marks": self._touch_marks(), "cands": cands, "keeps": [], "steps": 0,
                 "pre": [c["id"] for c in cands if c.get("pre")], "mode": state["mode"],
                 "held": job["status"] == "review", "name": Path(path).name,
                 "left": self.db.counts().get("review", 0)}
@@ -731,13 +732,11 @@ class Api:
         hit = [i for i in t["marks"][-1] if mask is not None and (t["found"][i]["mask"] & mask).sum() > 0.3 * t["found"][i]["mask"].sum()]
         t["clicks"].append({"x": round(fx, 4), "y": round(fy, 4), "result": why or "fixed", "marked": bool(hit)})
         if mask is None:
-            return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks()}
-        t["stack"].append(touchup.fill_reflection(img, mask, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]),
-                                                  ignore=self._pending(set(hit))))
-        t["marks"].append(t["marks"][-1] - set(hit))
-        t["batch"].append(1)
-        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks(),
-                "cands": self._touch_cands()}
+            return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "fixes": self._fixes(), "marks": self._touch_marks()}
+        self._step(touchup.fill_reflection(img, mask, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]),
+                                           ignore=self._pending(set(hit))), t["marks"][-1] - set(hit), 1,
+                   fixed=t["fixed"][-1] | set(hit))
+        return self._touch_reply()
 
     def _pending(self, taking: set):
         """The outlined blacks still not removed, except those being taken now: while one is rebuilt,
@@ -757,9 +756,14 @@ class Api:
             return {"ok": False, "fixes": 0}
         t["stack"].pop()
         t["marks"].pop()
+        t["changed"].pop()
+        t["keeps"].pop()
+        t["fixed"].pop()
+        for i, old in (t["undos"].pop() or {}).items():  # outlines edited by that step go back as they were
+            t["found"][i].update(old)
         t["clicks"] += [{"result": "undo"}] * (t["batch"].pop() if t["batch"] else 1)  # one per black taken back
-        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "marks": self._touch_marks(),
-                "cands": self._touch_cands()}
+        t["actions"].append({"tool": "undo"})
+        return self._touch_reply()
 
     def touchup_probe(self, fx: float, fy: float):
         """Sanal taps a black the tool didn't outline: outline what a fix there would remove (nothing is changed)."""
@@ -810,6 +814,9 @@ class Api:
         t = self._touch
         if mask is None:
             return {"ok": False, "why": self._TOUCH_WHY.get(why, why), "cands": self._touch_cands()}
+        keep = t["keeps"][-1]
+        if keep is not None and (mask & keep).sum() > 0.25 * mask.sum():
+            return {"ok": False, "why": "That area is marked to leave alone. Undo the keep brush to pick it.", "cands": self._touch_cands()}
         for i in t["marks"][-1]:  # already outlined: that one
             f = t["found"][i]
             m = f["mask"]
@@ -851,6 +858,243 @@ class Api:
                                               self.cfg["retouch"]["reflection_lift"], exact=True)
         x, y = (int(v) for v in pts.mean(axis=0)) if len(pts) else (0, 0)
         return self._add_manual(mask, why, x, y, merge=True)
+
+    # --- hand tools (0.17.0): magic picker, grow / shrink, eraser, keep, heal, clone stamp, colour ---
+    def _step(self, img, marks, blacks: int = 0, changed: bool = True, keep="same", fixed=None, undo=None):
+        """One undoable step: the picture, which outlines are still open, how many blacks it took, whether the picture
+        changed, the 'leave alone' area (carried over unless given), the outlines really repaired so far (what the learning
+        log calls fixed: an outline merely dropped, kept or erased is not one) and `undo`: what to put back in the outlines
+        (`found`) when this step is undone."""
+        t = self._touch
+        t["stack"].append(img)
+        t["marks"].append(marks)
+        t["batch"].append(blacks)
+        t["changed"].append(changed)
+        t["keeps"].append(t["keeps"][-1] if isinstance(keep, str) else keep)
+        t["fixed"].append(t["fixed"][-1] if fixed is None else fixed)
+        t["undos"].append(undo)
+
+    def _inside(self):
+        """The piece with its holes filled: a black reflection is part of the piece (cached for the session)."""
+        from image_engine import touchup
+        t = self._touch
+        if "inside" not in t:
+            t["inside"] = touchup.inside_silhouette(t["product"])
+        return t["inside"]
+
+    def _fixes(self) -> int:
+        """Steps that changed the picture (a pick or a grow is not one)."""
+        return sum(1 for c in self._touch["changed"] if c)
+
+    def _touch_reply(self, image: bool = True, **extra):
+        """What the page needs after a step: the picture (unless it did not change), how many steps changed it (`fixes`) and
+        how many there are to undo (`steps`), and the outlines and 'leave alone' areas."""
+        return {"ok": True, **({"image": self._touch_view()} if image else {}), "fixes": self._fixes(),
+                "steps": len(self._touch["stack"]) - 1, "marks": self._touch_marks(),
+                "cands": self._touch_cands(), "keeps": self._touch_keeps(), **extra}
+
+    def _touch_keeps(self) -> list:
+        """The 'leave alone' areas as outlines (shares of the view)."""
+        import cv2
+        import numpy as np
+        t = self._touch
+        keep = t["keeps"][-1]
+        if keep is None:
+            return []
+        x0, y0, side = t["crop"]
+        cs, _ = cv2.findContours(keep[y0:y0 + side, x0:x0 + side].astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        return [[[round(float(px) / side, 4), round(float(py) / side, 4)] for px, py in cv2.approxPolyDP(c, 1.5, True)[:, 0]]
+                for c in cs if len(c) > 2]
+
+    def _px(self, points, n: int = 4000):
+        """Points given as shares of the view -> canvas pixels."""
+        import numpy as np
+        x0, y0, side = self._touch["crop"]
+        return np.array([[x0 + min(1, max(0, float(px))) * side, y0 + min(1, max(0, float(py))) * side]
+                         for px, py in points[:n]], np.int32).reshape(-1, 2)
+
+    def _radius(self, radius) -> int:
+        return max(1, round(min(max(float(radius), 0.0005), 0.2) * self._touch["crop"][2]))
+
+    def _act(self, tool: str, pts=None, r=None, **extra):
+        """Every hand action, for the learning log: the tool, where (shares of the view) and the brush size.
+        `learn=False` marks what is never learned (colour)."""
+        t = self._touch
+        a = {"tool": tool, **extra}
+        if pts is not None and len(pts):
+            x0, y0, side = t["crop"]
+            a["x"] = round(float((pts[:, 0].mean() - x0) / side), 4)
+            a["y"] = round(float((pts[:, 1].mean() - y0) / side), 4)
+        if r is not None:
+            a["r"] = round(float(r) / t["crop"][2], 4)
+        t["actions"].append(a)
+
+    def touchup_similar(self, fx: float, fy: float, tol: float = 0.5):
+        """Magic picker: he taps one black; the blacks on the piece that look like it are outlined and picked too."""
+        import numpy as np
+        from image_engine import edittools, touchup
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        img = t["stack"][-1]
+        x, y = (int(v) for v in self._px([[fx, fy]])[0])
+        lcfg, tcfg = self.cfg["retouch"]["reflection_lift"], self.cfg["touchup"]
+        mask, why = touchup.select_reflection(img, t["product"], t["size"], x, y, tcfg, lcfg)
+        before = set(t["marks"][-1])
+        first = self._add_manual(mask, why, x, y)
+        if not first.get("ok"):
+            return first
+        ids = [first["id"]]
+        for f in edittools.similar(img, t["product"], t["size"], t["found"][first["id"]]["features"], tcfg, lcfg, tol):
+            got = self._add_manual(f["mask"], "", f["x"], f["y"])
+            if got.get("ok") and got["id"] not in ids:
+                ids.append(got["id"])
+        after = set(t["marks"][-1])
+        t["marks"][-1] = before  # the outlines he asked for are one step of their own: Undo takes them back
+        self._step(img, after, 0, False)
+        self._act("magic", np.array([[x, y]]), None, tol=round(float(tol), 2), picked=len(ids))
+        return self._touch_reply(image=False, ids=ids, similar=len(ids) - 1)
+
+    def touchup_adjust(self, ids: list, op: str, steps: int = 1):
+        """Grow or shrink the outlines he picked (the outline only: the picture is not touched)."""
+        import numpy as np
+        from image_engine import edittools
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        px = max(1, round(0.002 * t["size"])) * max(1, min(int(steps), 8)) * (1 if op == "grow" else -1)
+        inside, keep = self._inside(), t["keeps"][-1]
+        done, marks, undo = 0, set(t["marks"][-1]), {}
+        for i in [i for i in dict.fromkeys(ids) if i in marks]:
+            f = t["found"][i]
+            m = edittools.resize_mask(f["mask"], px)
+            m = None if m is None else m & inside
+            if m is not None and keep is not None:
+                m = m & ~keep
+            undo[i] = {k: f[k] for k in ("mask", "x", "y")}
+            if m is None or not m.any():
+                marks.discard(i)
+                continue
+            ys, xs = np.nonzero(m)
+            f.update(mask=m, x=int(xs.mean()), y=int(ys.mean()))  # still the tool's or his outline, only edited
+            done += 1
+        if undo:
+            self._step(t["stack"][-1], marks, 0, False, undo=undo)
+        self._act(op, None, None, n=done, px=px)
+        return self._touch_reply(image=False)
+
+    def touchup_erase(self, points: list, radius: float):
+        """Eraser: what he paints is taken out of the outlines (an outline with nothing left goes)."""
+        import numpy as np
+        from image_engine import edittools
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        pts, r = self._px(points), self._radius(radius)
+        stroke = edittools.stroke_mask(t["product"].shape, pts, r)
+        hit, marks, undo = 0, set(t["marks"][-1]), {}
+        for i in list(marks):
+            f = t["found"][i]
+            cut = f["mask"] & ~stroke
+            if (cut == f["mask"]).all():
+                continue
+            hit += 1
+            undo[i] = {k: f[k] for k in ("mask", "x", "y")}
+            if cut.sum() < 8:
+                marks.discard(i)
+                continue
+            ys, xs = np.nonzero(cut)
+            f.update(mask=cut, x=int(xs.mean()), y=int(ys.mean()))
+        if undo:
+            self._step(t["stack"][-1], marks, 0, False, undo=undo)
+        self._act("eraser", pts, r, hit=hit)
+        return self._touch_reply(image=False)
+
+    def touchup_keep(self, points: list, radius: float):
+        """Keep brush: an area to leave alone. Outlines mostly inside it are dropped and nothing can be picked there."""
+        from image_engine import edittools
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        pts, r = self._px(points), self._radius(radius)
+        stroke = edittools.stroke_mask(t["product"].shape, pts, r)
+        marks = set(t["marks"][-1])
+        dropped = [i for i in marks if (t["found"][i]["mask"] & stroke).sum() > 0.25 * t["found"][i]["mask"].sum()]
+        keep = stroke if t["keeps"][-1] is None else (t["keeps"][-1] | stroke)
+        self._step(t["stack"][-1], marks - set(dropped), 0, False, keep)
+        self._act("keep", pts, r, dropped=len(dropped))
+        return self._touch_reply(image=False, dropped=len(dropped))
+
+    def _brush_edit(self, tool: str, points: list, radius: float, make, repairs: bool = False, **extra):
+        """The picture-changing brushes: `make(stroke_mask, weights, r)` gives the new picture. Only on the piece, never in a
+        'leave alone' area; outlines mostly covered by it count as repaired."""
+        import numpy as np
+        from image_engine import edittools
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        pts, r = self._px(points), self._radius(radius)
+        if not len(pts):
+            return {"ok": False, "why": "Paint on the photo."}
+        on = self._inside()
+        if t["keeps"][-1] is not None:
+            on = on & ~t["keeps"][-1]
+        stroke = edittools.stroke_mask(t["product"].shape, pts, r) & on
+        if not stroke.any():
+            return {"ok": False, "why": "That's outside the piece, or in an area you marked to leave alone.", "cands": self._touch_cands()}
+        weights = edittools.soft(stroke, r) * on
+        prev = t["stack"][-1]
+        try:
+            out = make(stroke, weights, r)
+        except Exception:  # noqa: BLE001 -- e.g. nothing left to rebuild it from: said in words, nothing is changed
+            return {"ok": False, "why": "That area could not be rebuilt. Paint a smaller area, closer to the gold.", "cands": self._touch_cands()}
+        if isinstance(out, dict):  # the tool said why not
+            return out
+        out = np.where(on[..., None], out, prev)  # nothing outside the piece or inside a keep area is touched, whatever the blend did
+        marks, fixed = set(t["marks"][-1]), t["fixed"][-1]
+        if repairs:  # only a rebuild repairs an outline; clone and colour leave the black as it is
+            gone = {i for i in marks if (t["found"][i]["mask"] & (weights > 0.5)).sum() >= 0.5 * t["found"][i]["mask"].sum()}
+            marks, fixed = marks - gone, fixed | gone
+        self._step(out, marks, 0, True, fixed=fixed)
+        self._act(tool, pts, r, **extra)
+        return self._touch_reply()
+
+    def touchup_heal(self, points: list, radius: float):
+        """Heal brush: whatever he paints on the piece is rebuilt from the gold around it (no judging of darkness: he decided)."""
+        from image_engine import touchup
+        t = self._touch
+        lcfg, tcfg = self.cfg["retouch"]["reflection_lift"], self.cfg["touchup"]
+        return self._brush_edit("heal", points, radius, lambda stroke, w, r: touchup.fill_reflection(
+            t["stack"][-1], stroke, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]), ignore=self._pending(set())),
+            repairs=True)
+
+    def touchup_clone(self, src: list, points: list, radius: float):
+        """Clone stamp: paints with the picture from `src` (a point he picked, as shares of the view), moved along with the brush."""
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        from image_engine import edittools
+        sx, sy = (float(v) for v in self._px([src])[0])
+        first = self._px(points[:1])
+        if not len(first):
+            return {"ok": False, "why": "Paint on the photo."}
+        dx, dy = sx - float(first[0][0]), sy - float(first[0][1])
+        if abs(dx) + abs(dy) < 3:
+            return {"ok": False, "why": "Pick a source a little away from where you paint."}
+        side = t["crop"][2]
+        return self._brush_edit("clone", points, radius, lambda stroke, w, r: edittools.clone(t["stack"][-1], w, dx, dy),
+                                dx=round(dx / side, 4), dy=round(dy / side, 4))
+
+    def touchup_colour(self, points: list, radius: float, hue: float = 0.0, sat: float = 0.0, light: float = 0.0):
+        """Colour tool (manual only: never learned into the automatic colour): turns the hue, the colourfulness and the lightness
+        under the brush. The tool keeps gold exactly as shot unless he paints this."""
+        from image_engine import edittools
+        t = self._touch
+        hue, sat, light = (max(-lim, min(lim, float(v))) for v, lim in ((hue, 45), (sat, 80), (light, 30)))
+        if not (hue or sat or light):
+            return {"ok": False, "why": "Move a slider first: hue, colourfulness or lightness."}
+        return self._brush_edit("colour", points, radius, lambda stroke, w, r: edittools.recolour(t["stack"][-1], w, hue, sat, light),
+                                learn=False, hue=hue, sat=sat, light=light)
 
     _MARKED_MAX = 40  # strokes acted on when a finished photo's marks are turned into outlines
 
@@ -909,20 +1153,21 @@ class Api:
         img = t["stack"][-1]
         for k, i in enumerate(ids):
             f = t["found"][i]
-            img = touchup.fill_reflection(img, f["mask"], t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]) + k,
+            mask = f["mask"] if t["keeps"][-1] is None else f["mask"] & ~t["keeps"][-1]  # never into an area to leave alone
+            if not mask.any():
+                continue
+            img = touchup.fill_reflection(img, mask, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]) + k,
                                           ignore=self._pending(set(ids[:k + 1])))
             t["clicks"].append({"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4),
                                 "result": "fixed", "marked": not f.get("manual")})
-        t["stack"].append(img)
-        t["marks"].append(t["marks"][-1] - set(ids))
-        t["batch"].append(len(ids))
-        return {"ok": True, "image": self._touch_view(), "fixes": len(t["stack"]) - 1, "removed": sum(t["batch"]),
-                "marks": self._touch_marks(), "cands": self._touch_cands()}
+        self._step(img, t["marks"][-1] - set(ids), len(ids), fixed=t["fixed"][-1] | set(ids))
+        self._act("remove", None, None, n=len(ids))
+        return self._touch_reply(removed=sum(t["batch"]))
 
     def touchup_save(self):
         """Rewrites every size of the finished photo with the fixes."""
         t = self._touch
-        if t is None or len(t["stack"]) < 2:
+        if t is None or not self._fixes():
             return {"ok": False, "why": "Nothing fixed yet."}
         if gone := folder_gone(Path(t["path"]), self.cfg, self.folders):
             return {"ok": False, "why": gone}
@@ -931,17 +1176,19 @@ class Api:
         self._log_touch()
         self._thumbs.clear()
         t["logged"] = True
+        edits = self._fixes()
         self.touchup_close()
-        return {"ok": True, "fixes": sum(t["batch"]), "where": str(written[0].parent) if written else ""}
+        return {"ok": True, "fixes": sum(t["batch"]), "edits": edits, "where": str(written[0].parent) if written else ""}
 
     def _log_touch(self, saved: bool = True):
         """What the tool outlined and what Sanal did with it, for the learning tab."""
         t = self._touch
         x0, y0, side = t["crop"]
         marks = [{"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4),
-                  "fixed": i not in t["marks"][-1], "manual": bool(f.get("manual")), "p": f.get("p"),
+                  "fixed": i in t["fixed"][-1], "manual": bool(f.get("manual")), "p": f.get("p"),
                   "pre": bool(f.get("pre")), **f["features"]} for i, f in enumerate(t["found"])]
-        feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"], marks=marks, saved=saved)
+        feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"], marks=marks, saved=saved,
+                                 actions=t["actions"])
 
     def touchup_finish(self):
         """The photo waiting for its check is finished: every size is written with what Sanal removed (nothing is fine)."""
@@ -982,17 +1229,20 @@ class Api:
         without saving, its outlines were looked at and left: logged as such."""
         t = self._touch
         job = self.db.get(t["path"]) if t is not None else None
-        if job is not None and job["status"] == "review":  # not decided yet: it stays waiting, nothing is logged
+        if job is not None and job["status"] == "review":  # not decided yet: it stays waiting; only what he did by hand is logged
+            if t["actions"]:
+                feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=[], marks=[], saved=False,
+                                         actions=t["actions"])
             self._touch = None
             return {"ok": True}
         if t is not None:
             self.db.update_result(t["path"], reflections_to_check=0)
-            if not t.get("logged") and any(not f.get("manual") for f in t["found"]):
+            if not t.get("logged") and (any(not f.get("manual") for f in t["found"]) or t["actions"]):
                 x0, y0, side = t["crop"]
                 marks = [{"x": round((f["x"] - x0) / side, 4), "y": round((f["y"] - y0) / side, 4), "fixed": False,
                           **f["features"]} for f in t["found"] if not f.get("manual")]
                 feedback_log.log_touchup(Path(self.folders["logs"]), file_path=t["path"], clicks=t["clicks"],
-                                         marks=marks, saved=False)
+                                         marks=marks, saved=False, actions=t["actions"])
         self._touch = None
         return {"ok": True}
 

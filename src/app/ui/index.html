@@ -197,6 +197,15 @@
   #rvp-svg .cand { fill: rgba(255, 43, 214, .22); stroke: #ff2bd6; stroke-width: 3.5px; animation: rvpulse 1.6s ease-in-out infinite; }
   #rvp-svg .likely { fill: rgba(255, 176, 32, .25); stroke: #ffb020; stroke-width: 3.5px; animation: rvpulse 1.6s ease-in-out infinite; }
   #rvp-svg .pick { fill: rgba(255, 59, 59, .45); stroke: #ff3b3b; stroke-width: 3.5px; }
+  #rvp-svg .keep { fill: rgba(60, 140, 255, .18); stroke: #4aa3ff; stroke-width: 3px; stroke-dasharray: 3 5; }
+  #rvp-svg .src { fill: none; stroke: #3ddc97; stroke-width: 3px; vector-effect: non-scaling-stroke; }
+  .rvp-fig[data-tool="eraser"], .rvp-fig[data-tool="heal"], .rvp-fig[data-tool="keep"], .rvp-fig[data-tool="clone"], .rvp-fig[data-tool="colour"] { cursor: none; }
+  .rvp-fig[data-tool="magic"] { cursor: crosshair; }
+  .tool-opts { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
+  .tool-opts label { display: inline-flex; align-items: center; gap: 6px; }
+  .tool-opts input[type=range] { width: 110px; }
+  .tool-opts > span { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .sel-ops { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   @keyframes rvpulse { 50% { stroke-opacity: .5; fill-opacity: .1; } }
   .rvp-badge { position: absolute; transform: translate(-50%, -50%) scale(calc(1 / var(--z, 1))); min-width: 26px; height: 26px; padding: 0 7px; border-radius: 13px; background: #ff2bd6; color: #fff; font-weight: 700; font-size: 14px; display: inline-grid; place-items: center; box-shadow: 0 0 0 2px #fff, 0 2px 8px rgba(0,0,0,.6); pointer-events: none; }
   .rvp-badge.likely { background: #ffb020; color: #000; }
@@ -486,8 +495,16 @@
             <div class="rvp-tools">
               <div class="seg" role="group" aria-label="Tool">
                 <button class="on" id="tool-pick" onclick="setTool('pick')" title="Tap a black to pick it, or drag a loop round one (P)">☝ Pick</button>
+                <button id="tool-magic" onclick="setTool('magic')" title="Tap one black: the blacks that look like it are picked too (M)">✨ Magic</button>
                 <button id="tool-paint" onclick="setTool('paint')" title="Paint exactly the area to remove (B)">🖌 Paint</button>
+                <button id="tool-eraser" onclick="setTool('eraser')" title="Paint over an outline to take that part out of it (E)">⌫ Eraser</button>
                 <button id="tool-move" onclick="setTool('move')" title="Drag to move the photo (H, or hold Space)">✋ Move</button>
+              </div>
+              <div class="seg" id="tools-fix" role="group" aria-label="Fix tools">
+                <button id="tool-heal" onclick="setTool('heal')" title="Paint any spot: it is rebuilt from the gold around it (J)">🩹 Heal</button>
+                <button id="tool-keep" onclick="setTool('keep')" title="Paint what must be left alone (K)">🛡 Keep</button>
+                <button id="tool-clone" onclick="setTool('clone')" title="Copy texture from one place to another: click the source, then paint (S)">⎘ Clone</button>
+                <button id="tool-colour" onclick="setTool('colour')" title="Change the colour under the brush by hand: never learned (C)">🎨 Colour</button>
               </div>
               <div class="seg labels" id="eyes-labels" role="group" aria-label="What a mark means" hidden></div>
               <label class="brush" id="rvp-brushbox" hidden>Brush <input type="range" id="rvp-brush-size" min="6" max="90" value="22" oninput="setBrush(this.value)"></label>
@@ -496,6 +513,16 @@
               <span class="muted" id="rvp-zoom" style="min-width:44px;text-align:center">100%</span>
               <button class="btn small" onclick="zoomBy(1.4)" title="Zoom in (+)">+</button>
               <button class="btn small" onclick="viewReset()" title="The whole photo (0)">Fit</button>
+            </div>
+            <div class="tool-opts" id="tool-opts" hidden>
+              <label id="opt-magic" hidden>Look-alike range <input type="range" id="magic-tol" min="0" max="100" value="50" title="How alike the other blacks must be: low = only very similar ones, high = any dark patch of about the same kind"></label>
+              <span id="opt-clone" hidden><span id="clone-state">Click the part to copy from, then paint where it should go.</span> <button class="btn small" onclick="cloneReset()">Set source again</button></span>
+              <span id="opt-colour" hidden>
+                <label>Hue <input type="range" id="col-hue" min="-45" max="45" value="0"></label>
+                <label>Colourfulness <input type="range" id="col-sat" min="-80" max="80" value="0"></label>
+                <label>Lightness <input type="range" id="col-light" min="-30" max="30" value="0"></label>
+                <button class="btn small" onclick="colourReset()">Reset</button>
+              </span>
             </div>
             <figure class="rvp-fig" id="rvp-fig" data-tool="pick" oncontextmenu="return false" onpointerdown="rvDown(event)" onpointermove="rvMove(event)" onpointerup="rvUp(event)" onpointercancel="rvCancel(event)" onpointerleave="brushHide()">
               <div class="rvp-stage" id="rvp-stage">
@@ -514,6 +541,17 @@
                 <b>Tap an outline to pick it</b>: it turns red and is removed. Leave the ones that are not reflections (an eye, an opening).</p>
               <p>Missed one? <b>Tap the black patch</b> and it is outlined for you, or <b>drag a loop around it</b>. To choose the exact area yourself, zoom in
                 (<b>mouse wheel</b> or pinch) and use <b>Paint</b>. <b>Move</b> (or hold Space) drags the photo.</p>
+              <div class="sel-ops" role="group" aria-label="The picked outlines">
+                <button class="btn small" onclick="selAll()">Pick all</button>
+                <button class="btn small" onclick="selNone()">Pick none</button>
+                <button class="btn small" onclick="selInvert()">Invert</button>
+                <button class="btn small" onclick="selGrow(1)" title="Make the picked outlines a little bigger">Grow</button>
+                <button class="btn small" onclick="selGrow(-1)" title="Make the picked outlines a little smaller">Shrink</button>
+              </div>
+              <p class="muted" style="font-size:12.5px"><b>Magic</b> picks the blacks that look like the one you tap. <b>Eraser</b> takes a part out of an outline.
+                <b>Heal</b> rebuilds any spot you paint from the gold around it. <b>Keep</b> marks an area to leave alone. <b>Clone</b> copies texture
+                from one place to another (click the source first). <b>Colour</b> changes the colour under the brush by hand: the tool never learns that,
+                it keeps gold exactly as shot. Undo takes the last step back.</p>
               <div id="rvp-list"></div>
               <label class="switch"><input type="checkbox" id="rvp-hide" onchange="rvDraw()"> Hide the outlines</label>
               <p class="muted" style="margin-top:12px">Nothing is saved until you press the button below.</p>
@@ -1333,10 +1371,10 @@ function closeModal() { $('#modal').hidden = true; }
 // ---------------- check the black reflections before a photo is finished ----------------
 // The same window serves two jobs: the photos waiting for their check (one after the other), and
 // "Open in Edit" on one finished photo (rv.single). Zoom, move and paint work in both.
-const rv = { open: false, later: false, busy: false, cands: [], sel: new Set(), fixes: 0, done: 0, count: 0, single: null, mode: 'suggest', eyes: null };
+const rv = { open: false, later: false, busy: false, cands: [], sel: new Set(), fixes: 0, steps: 0, keeps: [], done: 0, count: 0, single: null, mode: 'suggest', eyes: null };
 const EYES_COL = { problem: '#ff3c3c', reflection: '#ff2bd6', keep: '#50c850', piece: '#28a0ff' };
 const view = { z: 1, tx: 0, ty: 0 }, ZMAX = 10;
-let tool = 'pick', brush = 22, spaceDown = false, panning = null, stroke = null, detailTimer = 0, detailTok = 0;
+let tool = 'pick', cloneSrc = null, brush = 22, spaceDown = false, panning = null, stroke = null, detailTimer = 0, detailTok = 0;
 // The workbench: the old pop-up window, now the Edit tab itself. wb.kind says what the photo is: waiting (held for its check),
 // finished (done, opened from Import) or stopped (the tool could not finish it).
 const wb = { kind: null, path: null };
@@ -1426,7 +1464,7 @@ async function rvNext() {
   }
   wb.path = path; wbShow(true);
   $('#rvp-title').textContent = 'Remove black reflections';
-  rv.sel = new Set(); rv.cands = []; rv.fixes = 0; rv.failed = null; viewReset(); wbModeUI();
+  rv.sel = new Set(); rv.cands = []; rv.fixes = 0; rv.steps = 0; rv.keeps = []; cloneSrc = null; cloneNote(); rv.failed = null; viewReset(); wbModeUI();
   $('#rvp-find').hidden = $('#rvp-giveup').hidden = true;
   $('#rvp-img').removeAttribute('src'); detailHide(); rvDraw(); rvState('Getting the photo ready…');
   const r = await (rv.single && rv.marked ? api().touchup_open_marked(path) : api().touchup_open(path));
@@ -1480,7 +1518,9 @@ function rvDraw() {
   const hide = $('#rvp-hide').checked, svg = $('#rvp-svg');
   const poly = (pts, cls) => { const p = document.createElementNS('http://www.w3.org/2000/svg', 'polygon'); p.setAttribute('points', pts.map((q) => q.join(',')).join(' ')); p.setAttribute('class', cls); return p; };
   const shown = hide ? [] : rv.cands;
-  svg.replaceChildren(...shown.flatMap((c) => c.polys.flatMap((pts) => [poly(pts, 'halo'), poly(pts, rv.sel.has(c.id) ? 'pick' : (c.likely ? 'likely' : 'cand'))])));
+  svg.replaceChildren(...(rv.keeps || []).map((pts) => poly(pts, 'keep')),
+    ...shown.flatMap((c) => c.polys.flatMap((pts) => [poly(pts, 'halo'), poly(pts, rv.sel.has(c.id) ? 'pick' : (c.likely ? 'likely' : 'cand'))])),
+    ...(tool === 'clone' && cloneSrc ? cloneMarker() : []));
   $('#rvp-badges').replaceChildren(...shown.map((c, n) => {
     const all = c.polys.flat();
     return h('span', { class: 'rvp-badge' + (rv.sel.has(c.id) ? ' on' : c.likely ? ' likely' : ''),
@@ -1492,7 +1532,7 @@ function rvDraw() {
   $('#rvp-finish').textContent = n ? `Remove ${n} and ${one ? 'save' : 'finish'}` : one ? (rv.fixes ? 'Save' : 'Close')
     : (rv.cands.length && !rv.fixes) ? 'Nothing to remove: finish' : 'Finish this photo';
   $('#rvp-finish').disabled = rv.busy || !$('#rvp-img').getAttribute('src');
-  $('#rvp-preview').disabled = rv.busy || !n; $('#rvp-undo').disabled = rv.busy || !rv.fixes;
+  $('#rvp-preview').disabled = rv.busy || !n; $('#rvp-undo').disabled = rv.busy || !rv.steps;
 }
 function rvToggle(id) { rv.sel.has(id) ? rv.sel.delete(id) : rv.sel.add(id); rvDraw(); rvState(); }
 
@@ -1502,7 +1542,7 @@ function eyesMode(on) {
   $('#rvp').classList.toggle('eyes', on);
   for (const id of ['#rvp-side']) $(id).hidden = on;
   for (const id of ['#eyes-side', '#eyes-labels']) $(id).hidden = !on;
-  $('#tool-pick').hidden = on; $('#rvp-preview').hidden = on; $('#eyes-retry').hidden = true; $('#eyes-fix').hidden = true; $('#rvp-undo').textContent = 'Undo';
+  $('#tool-pick').hidden = $('#tool-magic').hidden = $('#tool-eraser').hidden = $('#tools-fix').hidden = on; $('#rvp-preview').hidden = on; $('#eyes-retry').hidden = true; $('#eyes-fix').hidden = true; $('#rvp-undo').textContent = 'Undo';
   $('#rvp-title').textContent = on ? 'Tell the tool' : 'Remove black reflections';
   wbModeUI();
 }
@@ -1639,17 +1679,31 @@ async function detailLoad() {
   d.onload = () => { if (tok === detailTok) d.hidden = false; };
   d.src = r.image;
 }
+const BRUSH = new Set(['paint', 'eraser', 'heal', 'keep', 'clone', 'colour']);
+const TOOL_HINT = {
+  magic: 'Tap one black: the blacks that look like it are picked too. Change the range and tap again for more or fewer.',
+  paint: 'Paint over the black to remove. Zoom in for the fine edges; paint again to add to it.',
+  eraser: 'Paint over an outline to take that part out of it.',
+  heal: 'Paint any spot on the piece: it is rebuilt from the gold around it. Undo takes it back.',
+  keep: 'Paint what must be left alone: outlines there are dropped, and nothing there can be picked or healed.',
+  clone: 'Click the part to copy from, then paint where it should go. Alt-click picks a new source.',
+  colour: 'Set the sliders, then paint: the colour under the brush changes by hand. The tool never learns this.',
+  move: 'Drag the photo to move it.',
+};
 function setTool(t) {
   tool = t; $('#rvp-fig').dataset.tool = t;
-  for (const k of ['pick', 'paint', 'move']) $('#tool-' + k).classList.toggle('on', k === t);
-  $('#rvp-brushbox').hidden = t !== 'paint'; brushHide();
-  rvState(t === 'paint' ? (rv.eyes ? undefined : 'Paint over the black to remove. Zoom in for the fine edges; paint again to add to it.') : t === 'move' ? 'Drag the photo to move it.' : undefined);
+  for (const k of ['pick', 'magic', 'paint', 'eraser', 'heal', 'keep', 'clone', 'colour', 'move']) $('#tool-' + k).classList.toggle('on', k === t);
+  $('#rvp-brushbox').hidden = !BRUSH.has(t); brushHide();
+  $('#opt-magic').hidden = t !== 'magic'; $('#opt-clone').hidden = t !== 'clone'; $('#opt-colour').hidden = t !== 'colour';
+  $('#tool-opts').hidden = !['magic', 'clone', 'colour'].includes(t);
+  rvState(rv.eyes ? (t === 'move' ? TOOL_HINT.move : undefined) : TOOL_HINT[t]);
+  if (rv.open && !rv.eyes) rvDraw();
 }
 function setBrush(v) { brush = +v; brushSize(); }
 const brushR = () => brush / 2 / (figW() * view.z);  // the brush's radius as a share of the photo
 function brushSize() { const b = $('#rvp-brush'); b.style.width = b.style.height = brush + 'px'; }
 function brushShow(e) {
-  if (tool !== 'paint' || panning || spaceDown) return brushHide();
+  if (!BRUSH.has(tool) || panning || spaceDown) return brushHide();
   const r = $('#rvp-fig').getBoundingClientRect(), b = $('#rvp-brush');
   b.hidden = false; b.style.left = (e.clientX - r.left - brush / 2) + 'px'; b.style.top = (e.clientY - r.top - brush / 2) + 'px';
 }
@@ -1664,7 +1718,8 @@ function rvDown(e) {
   if (e.pointerType === 'mouse' && e.button !== 0 && !pan) return;
   try { $('#rvp-fig').setPointerCapture(e.pointerId); } catch (err) { /* a pointer that is already gone */ }
   if (pan) { panning = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty }; $('#rvp-fig').classList.add('moving'); brushHide(); return; }
-  if (tool === 'paint') { stroke = { id: e.pointerId, pts: [rvAt(e)] }; strokeDraw(); return; }
+  if (tool === 'clone' && !rv.eyes && (e.altKey || !cloneSrc)) { cloneSrc = rvAt(e); cloneNote(); rvDraw(); return; }
+  if (BRUSH.has(tool)) { stroke = { id: e.pointerId, pts: [rvAt(e)] }; strokeDraw(); return; }
   lasso.id = e.pointerId; lasso.pts = [rvAt(e)]; lasso.moved = false;
 }
 function strokeDraw() {
@@ -1702,6 +1757,11 @@ async function rvUp(e) {
     const pts = stroke.pts, r = brushR(); stroke = null;
     if (rv.eyes) { rv.eyes.strokes.push({ label: rv.eyes.label, r, pts: pts.slice(0, 4000) }); rv.eyes.warned = false; return eyesDraw(); }
     rvDraw();
+    if (tool === 'eraser') return rvEdit(() => api().touchup_erase(pts, r), 'Erasing…', () => 'Taken out of the outline.');
+    if (tool === 'heal') return rvEdit(() => api().touchup_heal(pts, r), 'Healing…', () => 'Healed. Zoom in to check; Undo takes it back.');
+    if (tool === 'keep') return rvEdit(() => api().touchup_keep(pts, r), 'Keeping that area…', (a) => a.dropped ? `That area is left alone: ${plural(a.dropped, 'outline', 'outlines')} dropped.` : 'That area is left alone: nothing there can be picked.');
+    if (tool === 'clone') return rvEdit(() => api().touchup_clone(cloneSrc, pts, r), 'Cloning…', () => 'Cloned. Zoom in to check; Undo takes it back.');
+    if (tool === 'colour') return rvEdit(() => api().touchup_colour(pts, r, colourNow().hue, colourNow().sat, colourNow().light), 'Changing the colour…', () => 'Colour changed by hand. Undo takes it back.');
     return rvPoint(() => api().touchup_paint(pts, r), 'Looking at what you painted…');
   }
   if (lasso.id !== e.pointerId) return;
@@ -1713,6 +1773,7 @@ async function rvUp(e) {
 }
 async function rvTap([x, y]) {
   if (rv.busy) return;
+  if (tool === 'magic') return rvMagic(x, y);
   const hit = $('#rvp-hide').checked ? null : rvHit(x, y);
   if (hit) return rvToggle(hit.id);
   await rvPoint(() => api().touchup_probe(x, y), 'Looking at that spot…');
@@ -1727,8 +1788,55 @@ async function rvPoint(ask, msg) {  // a black Sanal pointed at: outlined and pi
 }
 async function rvApply() {  // removes the picked ones in one step
   const r = await api().touchup_remove([...rv.sel]);
-  if (r.ok) { setImage(r.image); rv.cands = r.cands; rv.fixes = r.fixes; rv.sel = new Set(); }
+  if (r.ok) { setImage(r.image); rv.cands = r.cands; rv.fixes = r.fixes; rv.steps = r.steps; rv.sel = new Set(); }
   return r;
+}
+
+// ---- the hand tools (0.17.0): magic picker, eraser, heal, keep, clone stamp, colour. Each is one call to the tool; Undo takes the last back.
+const colourNow = () => ({ hue: +$('#col-hue').value, sat: +$('#col-sat').value, light: +$('#col-light').value });
+function colourReset() { for (const k of ['hue', 'sat', 'light']) $('#col-' + k).value = 0; }
+function cloneNote() { $('#clone-state').textContent = cloneSrc ? 'Source set (the green cross). Paint where it should go; Alt-click picks another source.' : 'Click the part to copy from, then paint where it should go.'; }
+function cloneReset() { cloneSrc = null; cloneNote(); rvDraw(); }
+function cloneMarker() {
+  const ns = 'http://www.w3.org/2000/svg', [x, y] = cloneSrc, r = brushR();
+  const mk = (tag, a) => { const e = document.createElementNS(ns, tag); for (const k in a) e.setAttribute(k, a[k]); e.setAttribute('class', 'src'); return e; };
+  return [mk('circle', { cx: x, cy: y, r }), mk('line', { x1: x - r, y1: y, x2: x + r, y2: y }), mk('line', { x1: x, y1: y - r, x2: x, y2: y + r })];
+}
+async function rvEdit(ask, msg, done) {  // a hand tool: ask the tool, show what came back
+  rv.busy = true; $('#rvp-fig').classList.add('busy'); rvState(msg);
+  try {
+    const r = await ask();
+    if (r.cands) rv.cands = r.cands;
+    if (r.keeps) rv.keeps = r.keeps;
+    if (r.image) setImage(r.image);
+    if (r.fixes !== undefined) rv.fixes = r.fixes;
+    if (r.steps !== undefined) rv.steps = r.steps;
+    rv.sel = new Set([...rv.sel].filter((i) => rv.cands.some((c) => c.id === i)));
+    rvDraw(); rvState(r.ok ? done(r) : r.why);
+  } finally { rv.busy = false; $('#rvp-fig').classList.remove('busy'); rvDraw(); }
+}
+async function rvMagic(x, y) {
+  rv.busy = true; $('#rvp-fig').classList.add('busy'); rvState('Looking for blacks like that one (a few seconds)…');
+  try {
+    const r = await api().touchup_similar(x, y, +$('#magic-tol').value / 100);
+    if (r.cands) rv.cands = r.cands;
+    if (r.ok) {
+      for (const i of r.ids) rv.sel.add(i);
+      if (r.steps !== undefined) rv.steps = r.steps;
+      rvDraw(); rvState(r.similar ? `Picked that black and ${plural(r.similar, 'other', 'others')} like it. Tap a picked outline to un-pick it, or change the range and tap again.` : 'Picked that black; no others look like it. A wider range looks further.');
+    } else { rvDraw(); rvState(r.why); }
+  } finally { rv.busy = false; $('#rvp-fig').classList.remove('busy'); rvDraw(); }
+}
+const selAll = () => { rv.sel = new Set(rv.cands.map((c) => c.id)); rvDraw(); rvState(); };
+const selNone = () => { rv.sel = new Set(); rvDraw(); rvState(); };
+const selInvert = () => { rv.sel = new Set(rv.cands.map((c) => c.id).filter((i) => !rv.sel.has(i))); rvDraw(); rvState(); };
+async function selGrow(d) {
+  if (rv.busy || rv.eyes) return;
+  if (!rv.sel.size) return rvState('Pick an outline first (tap it), then make it bigger or smaller.');
+  const r = await api().touchup_adjust([...rv.sel], d > 0 ? 'grow' : 'shrink', 1);
+  if (r.cands) rv.cands = r.cands;
+  if (r.steps !== undefined) rv.steps = r.steps;
+  rv.sel = new Set([...rv.sel].filter((i) => rv.cands.some((c) => c.id === i))); rvDraw(); rvState();
 }
 async function rvPreview() {
   if (rv.busy) return;
@@ -1740,7 +1848,7 @@ async function rvUndo() {
   if (rv.busy) return;
   if (rv.eyes) { rv.eyes.strokes.pop(); rv.eyes.warned = false; return eyesDraw(); }
   const r = await api().touchup_undo();
-  if (r.ok) { setImage(r.image); rv.cands = r.cands; rv.fixes = r.fixes; rv.sel = new Set(); }
+  if (r.ok) { setImage(r.image); rv.cands = r.cands; rv.fixes = r.fixes; rv.steps = r.steps; rv.keeps = r.keeps || []; rv.sel = new Set(); }
   rvDraw(); rvState();
 }
 async function rvFinish() {
@@ -1755,7 +1863,7 @@ async function rvFinish() {
       const r = await api().touchup_save();
       if (!r.ok) return rvState(r.why);
       rv.done++;
-      return rvClose(`Saved: ${plural(r.fixes, 'black', 'blacks')} removed, in every size (in ${folderName(r.where) || 'its folder'})`);
+      return rvClose(`Saved: ${r.fixes ? plural(r.fixes, 'black', 'blacks') + ' removed' : plural(r.edits, 'edit', 'edits')}, in every size (in ${folderName(r.where) || 'its folder'})`);
     }
     rvState('Saving every size…');
     const r = await api().touchup_finish();
@@ -1784,8 +1892,9 @@ document.addEventListener('keydown', (e) => {
   else if ((e.key === 'p' || e.key === 'P') && !rv.eyes) setTool('pick');
   else if (e.key === 'b' || e.key === 'B') setTool('paint');
   else if (e.key === 'h' || e.key === 'H') setTool('move');
+  else if (!rv.eyes && !e.ctrlKey && !e.metaKey && e.key.length === 1 && 'mejksc'.includes(e.key.toLowerCase())) setTool({ m: 'magic', e: 'eraser', j: 'heal', k: 'keep', s: 'clone', c: 'colour' }[e.key.toLowerCase()]);
   else if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); if (!spaceDown) { spaceDown = true; $('#rvp-fig').dataset.tool = 'move'; brushHide(); } }
-  else if (e.key.startsWith('Arrow') && view.z > 1) {
+  else if (e.key.startsWith('Arrow') && view.z > 1 && e.target.type !== 'range') {
     e.preventDefault(); const k = 60;
     view.tx += e.key === 'ArrowLeft' ? k : e.key === 'ArrowRight' ? -k : 0; view.ty += e.key === 'ArrowUp' ? k : e.key === 'ArrowDown' ? -k : 0; viewApply();
   }

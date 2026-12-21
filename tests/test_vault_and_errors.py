@@ -224,8 +224,7 @@ def test_a_fixed_photo_records_where_its_new_sizes_were_written(tmp_path):
     opened = api.touchup_open(str(raw))
     assert opened["ok"], opened
     api.touchup_outline([[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]])
-    api._touch["stack"].append(api._touch["stack"][-1].copy())  # one fix on the stack, as after Remove
-    api._touch["batch"].append(1)
+    api._step(api._touch["stack"][-1].copy(), api._touch["marks"][-1], 1)  # one fix on the stack, as after Remove
     saved = api.touchup_save()
     assert saved["ok"] and saved["where"]
     now = json.loads(api.db.get(str(raw))["result_json"])["exports"]
@@ -307,8 +306,7 @@ def test_fixing_reflections_never_recreates_a_folder_that_was_moved_away(tmp_pat
     api, folders, raw, res = _done(tmp_path)
     assert api.touchup_open(str(raw))["ok"]
     api.touchup_outline([[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]])
-    api._touch["stack"].append(api._touch["stack"][-1].copy())
-    api._touch["batch"].append(1)
+    api._step(api._touch["stack"][-1].copy(), api._touch["marks"][-1], 1)
     (tmp_path / "in").rename(tmp_path / "Archive")  # the folder, with everything in it, moved
     out = api.touchup_save()
     assert out["ok"] is False and "isn't there any more" in out["why"] and not (tmp_path / "in").exists()

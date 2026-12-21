@@ -238,6 +238,13 @@ if tapped. To skip the check, switch off <i>Check the black reflections before a
 reflection on it, <i>and</i> replaying your own past decisions shows it would have been right 95% of the time
 over at least 30 of them. Until both are true, everything it is unsure about waits for you in <i>Edit</i>. The
 chip at the top of <i>Import</i> says what it does now; <i>Reviews &amp; learning</i> shows the evidence.</p>
+<p><b>The tools in <i>Edit</i>.</b> <i>Pick</i> (P): tap a black or drag a loop round it. <i>Magic</i> (M): tap one black and
+the ones like it are picked too; the slider says how alike. <i>Paint</i> (B): the exact area. <i>Eraser</i> (E): takes a part out
+of an outline. <i>Heal</i> (J): paint any spot and it is rebuilt from the gold around it. <i>Keep</i> (K): paint what must be left
+alone. <i>Clone</i> (S): click the part to copy from, then paint where it should go (Alt-click picks another source). <i>Colour</i>
+(C): changes the colour under the brush by hand; the tool never learns this, it keeps gold exactly as shot. <i>Pick all / none /
+invert</i>, <i>Grow</i> and <i>Shrink</i> change the picked outlines. <i>Undo</i> takes the last step back. What you do here teaches the
+tool, except colour.</p>
 <p><b>SKU under the product (when you need it).</b> The finished photos never have
 it, so they are ready as they are. When you want it, press <i>Add SKU</i> on a
 photo (open it from the <i>Results</i>), or <i>Add SKU labels</i>

@@ -51,13 +51,15 @@ def log_feedback(logs_dir: Path, *, message: str, related_sku: str | None = None
     _append(logs_dir, entry)
 
 
-def log_touchup(logs_dir: Path, *, file_path: str, clicks: list, marks: list = (), saved: bool = True) -> None:
+def log_touchup(logs_dir: Path, *, file_path: str, clicks: list, marks: list = (), saved: bool = True, actions: list = ()) -> None:
     """Each reflection fixed by hand: where (as shares of the photo) and
     whether the tool took it, and each area the tool outlined as a likely
     reflection, with its measurements and whether it was fixed. Labelled
-    examples for a future automatic fix."""
+    examples for a future automatic fix. `actions` (0.17.0): every hand tool he used (magic, grow, shrink, eraser, keep,
+    heal, clone, colour, remove, undo) with where and how big; recorded from day one, used only once a replay proves it
+    (colour never: `learn` False)."""
     _append(logs_dir, {"type": "touchup", "ts": time.time(), "file": file_path, "clicks": clicks, "marks": list(marks),
-                       "saved": saved})
+                       "saved": saved, "actions": list(actions)})
 
 
 def log_error(logs_dir: Path, *, where: str, error: str, trace: str = "") -> None:

@@ -331,6 +331,15 @@ inside the app's own folder; the learned logs `touchup`, `review`, `feedback` ar
 `system_check` (versions, writable folders, free disk, newer versions as information only; the
 sealed Mac app cannot update parts one by one). Tests: `tests/test_maintenance.py`.
 
+## Hand tools in the Edit tab (0.18.0)
+
+Step 2 of `docs/ui-redesign-plan.md`. `image_engine/edittools.py` holds the pixel work (look-alike search on top of
+`touchup.find_reflections`, grow / shrink, clone, recolour, soft brush weights); the session lives in `Api._touch` (a stack of
+canvases with parallel lists `marks`, `batch`, `changed`, `keeps`, so one Undo takes any step back) and the calls are
+`touchup_similar / adjust / erase / keep / heal / clone / colour`. Brush tools only act on the piece with its holes filled
+(`touchup.inside_silhouette`) and never inside a keep area. Every action goes into `t["actions"]` and the `touchup` log entry
+(`actions`); colour carries `learn: false` and is never used by any learning code. Tests: `tests/test_edit_tools.py`.
+
 ## Modifying this safely
 
 - Tuning a threshold or size? Edit `config/settings.default.json` (or put
