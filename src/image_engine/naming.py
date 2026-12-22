@@ -242,9 +242,12 @@ chip at the top of <i>Import</i> says what it does now; <i>Reviews &amp; learnin
 the ones like it are picked too; the slider says how alike. <i>Paint</i> (B): the exact area. <i>Eraser</i> (E): takes a part out
 of an outline. <i>Heal</i> (J): paint any spot and it is rebuilt from the gold around it. <i>Keep</i> (K): paint what must be left
 alone. <i>Clone</i> (S): click the part to copy from, then paint where it should go (Alt-click picks another source). <i>Colour</i>
-(C): changes the colour under the brush by hand; the tool never learns this, it keeps gold exactly as shot. <i>Pick all / none /
+(C): changes the colour under the brush by hand; the tool never learns this, it keeps gold exactly as shot. <i>Soften</i> (F)
+lightens a black only part-way (the strength slider); <i>Blend</i> (L) evens out the area under the brush; <i>Smudge</i> (G) drags
+the picture along your stroke. <i>Frame and floor</i> nudges the piece up or down, bigger or smaller, and the floor reflection
+stronger or weaker; do it first, before any fixes. <i>Pick all / none /
 invert</i>, <i>Grow</i> and <i>Shrink</i> change the picked outlines. <i>Undo</i> takes the last step back. What you do here teaches the
-tool, except colour.</p>
+tool, except colour, soften, blend, smudge and frame.</p>
 <p><b>SKU under the product (when you need it).</b> The finished photos never have
 it, so they are ready as they are. When you want it, press <i>Add SKU</i> on a
 photo (open it from the <i>Results</i>), or <i>Add SKU labels</i>

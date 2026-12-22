@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.19.0 — soften, blend, smudge, frame nudge, learning comparison (2026-12-22)
+
+Step 3 of the UI redesign, on top of 0.18.0. Same rules: every tool works on the photo open in the Edit tab, every step
+can be undone, every action is written to the learning log.
+
+- **Soften** (F): lightens a black part-way toward the gold it would be rebuilt as (a *strength* slider; full strength = Heal).
+- **Blend** (L): evens out the area under the brush toward the piece around it; the backdrop never bleeds in.
+- **Smudge** (G): drags the picture along the stroke.
+- **Frame and floor** panel: nudge the piece up or down, make it bigger or smaller, and make the floor reflection stronger or
+  weaker. It redoes the photo from the original with the nudged numbers (only for this photo; *Back to the tool's own* resets),
+  and is refused once other fixes exist ("Frame the photo first").
+- **Learning**: soften / blend / smudge / frame / final-framing are recorded with `learn: false` (nothing automatic reads them).
+  A saved photo logs its final framing; a review with the tool's own and his own version records the gap, shown on the learning
+  card as "Your own versions against the tool's" (information only).
+- Toolbar fix: the photo height follows the toolbar when it wraps to two rows, so nothing scrolls sideways or hides.
+- Not proven: any of this on a Mac or in Sanal's hands; the new brushes and the frame nudge on a wide range of real pieces
+  (checked on Sanal's 15 real photos and synthetic pieces only); the real window with the toolbar fix.
+
 ## 0.18.0 — hand tools in the Edit tab (2026-12-19)
 
 Step 2 of the UI redesign (spec: `docs/ui-redesign-plan.md`), on top of 0.17.0. Every tool works on the photo

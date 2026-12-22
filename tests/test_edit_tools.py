@@ -188,7 +188,7 @@ def test_every_action_reaches_the_learning_log_when_he_saves(tmp_path):
     assert saved["ok"] and saved["edits"] == 1
     lines = [json.loads(x) for p in Path(folders["logs"]).glob("*.jsonl") for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
     rec = [x for x in lines if x.get("type") == "touchup"][-1]
-    assert [a["tool"] for a in rec["actions"]] == ["heal", "colour", "undo"], rec["actions"]
+    assert [a["tool"] for a in rec["actions"]] == ["heal", "colour", "undo", "final"], rec["actions"]
     assert rec["saved"] is True and "clicks" in rec and "marks" in rec
 
 
@@ -259,3 +259,80 @@ def test_grow_erase_and_magic_are_undoable_steps(tmp_path):
     assert r["ok"]
     api.touchup_undo()
     assert set(t["marks"][-1]) == marks0, "magic Undo removes what it picked"
+
+
+# ---------------- step 3: soften, blend, smudge, frame and floor, his version vs the tool ----------------
+def test_soften_blend_and_smudge_change_only_where_painted_and_stay_inside_the_piece():
+    rng = np.random.default_rng(1)
+    img = np.clip(rng.normal(120, 25, (80, 80, 3)), 0, 255).astype(np.uint8)
+    w = np.zeros((80, 80), np.float32)
+    w[30:50, 30:50] = 1
+    healed = np.full_like(img, 200)
+    s = edittools.soften(img, healed, w, 0.5)
+    assert np.array_equal(s[:20], img[:20]) and abs(float(s[40, 40].mean()) - (float(img[40, 40].mean()) + 200) / 2) < 2
+    assert np.array_equal(edittools.soften(img, healed, np.zeros_like(w), 1.0), img)
+    on = np.zeros((80, 80), bool)
+    on[:, :60] = True
+    img2 = img.copy()
+    img2[:, 60:] = 255  # a bright backdrop right of the piece
+    b = edittools.blend(img2, w, on, 1.0, 4.0)
+    assert np.array_equal(b[:20], img2[:20]) and b[30:50, 30:50].std() < img2[30:50, 30:50].std()
+    assert b[30:50, 30:50].max() < 200, "the backdrop never bleeds in"
+    m = edittools.smudge(img, [[20, 40], [60, 40]], 8, 0.8)
+    assert not np.array_equal(m, img) and np.array_equal(m[:25], img[:25])
+    assert np.array_equal(edittools.smudge(img, [[20, 40]], 8), img), "a lone point smudges nothing"
+
+
+def test_soften_blend_smudge_are_undoable_manual_only_and_never_a_reflection_label(tmp_path):
+    api, folders, raw = _finished(tmp_path)
+    api.touchup_open(str(raw))
+    t = api._touch
+    i, (fx, fy) = _biggest(api)
+    L0 = _lab_L(t["stack"][-1])
+    r = api.touchup_soften([[fx, fy]], 0.02, 0.5)
+    _strict(r)
+    assert r["ok"] and r["fixes"] == 1 and not np.array_equal(_lab_L(t["stack"][-1]), L0)
+    assert i in {c["id"] for c in r["cands"]}, "softening is not a repair: the outline stays"
+    mx, my = _canvas_mid(api)
+    assert api.touchup_blend([[mx, my], [mx + 0.01, my]], 0.03, 0.7)["ok"]
+    assert api.touchup_smudge([[mx, my], [mx + 0.05, my]], 0.03, 0.6)["ok"]
+    assert not api.touchup_smudge([[mx, my]], 0.03, 0.6)["ok"]
+    assert api.touchup_undo()["fixes"] == 2 and api.touchup_undo()["fixes"] == 1 and api.touchup_undo()["fixes"] == 0
+    assert np.array_equal(_lab_L(t["stack"][-1]), L0)
+    api.touchup_soften([[fx, fy]], 0.02, 0.5)
+    assert api.touchup_save()["ok"]
+    rec = _last_touch(folders)
+    assert not rec["marks"][i]["fixed"], "soften never trains the finder"
+    tools = [a["tool"] for a in rec["actions"]]
+    assert tools[:4] == ["soften", "blend", "smudge", "undo"] and tools[-2:] == ["soften", "final"]
+    assert all(a.get("learn") is False for a in rec["actions"] if a["tool"] in ("soften", "blend", "smudge", "final"))
+    assert "fill" in rec["actions"][-1] or rec["actions"][-1].get("none"), "the finished photo is measured and recorded"
+
+
+def test_reframe_moves_the_piece_from_the_original_counts_as_a_change_and_is_refused_after_fixes(tmp_path):
+    api, folders, raw = _finished(tmp_path)
+    api.touchup_open(str(raw))
+    before = api._touch["stack"][-1].copy()
+    b0 = cv2.boundingRect(api._touch["product"])
+    r = api.touchup_reframe(0.0, -0.2, 1.0)  # a smaller piece
+    _strict(r)
+    assert r["ok"] and r["fixes"] == 1, r
+    t = api._touch
+    b1 = cv2.boundingRect(t["product"])
+    assert max(b1[2], b1[3]) < max(b0[2], b0[3]) and not np.array_equal(t["stack"][-1], before)
+    assert [a["tool"] for a in t["actions"]] == ["frame"] and t["actions"][0]["scale"] == -0.2
+    assert api.touchup_reframe(0.0, 0.0, 1.0)["fixes"] == 0, "back to the tool's own framing"
+    mx, my = _canvas_mid(api)
+    assert api.touchup_heal([[mx, my]], 0.02)["ok"]
+    out = api.touchup_reframe(0.05, 0.0, 1.0)
+    assert not out["ok"] and "before the fixes" in out["why"]
+
+
+def test_compare_summary_is_information_only_and_skips_reviews_without_a_comparison():
+    from calibration import learn
+    assert learn.compare_summary([{"verdict": "good"}]) is None
+    rs = [{"compare": {"gap": {"fill": 0.02, "centre": -0.01, "floor": 3.0}}},
+          {"compare": {"gap": {"fill": -0.04, "centre": 0.02, "floor": -1.0}}},
+          {"compare": {"gap": {"fill": 0.03, "centre": 0.0, "floor": 2.0}}}, {}]
+    c = learn.compare_summary(rs)
+    assert c["n"] == 3 and c["fill"]["typical"] == 0.03 and c["floor"]["bias"] == 2.0

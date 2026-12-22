@@ -340,6 +340,14 @@ canvases with parallel lists `marks`, `batch`, `changed`, `keeps`, so one Undo t
 (`touchup.inside_silhouette`) and never inside a keep area. Every action goes into `t["actions"]` and the `touchup` log entry
 (`actions`); colour carries `learn: false` and is never used by any learning code. Tests: `tests/test_edit_tools.py`.
 
+## Soften, blend, smudge, frame (0.19.0)
+
+Step 3. `edittools.soften / blend / smudge` are plain pixel functions; `Api.touchup_soften / blend / smudge` go through
+`_brush_edit(..., learn=False)`. `touchup_reframe(dy, scale, floor)` clamps its inputs, deep-copies the config, edits the kind's
+`target_fill_ratio` / `body_centre_y` and the floor strength, and reopens the photo from the original (`touchup_open(path, _cfg)`);
+it counts as a change and is refused after other fixes. `_measure_final()` logs the final framing; `learn.compare_summary` is
+information only. Tests: `tests/test_edit_tools.py`.
+
 ## Modifying this safely
 
 - Tuning a threshold or size? Edit `config/settings.default.json` (or put

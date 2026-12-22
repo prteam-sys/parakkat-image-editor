@@ -624,7 +624,7 @@ class Api:
         "no_metal": "There's no gold around that spot to rebuild it from.",
     }
 
-    def touchup_open(self, path: str):
+    def touchup_open(self, path: str, _cfg: dict | None = None):
         """The photo for touch-up: a photo waiting for its check opens from what the worker kept
         (at once); otherwise it is re-rendered (the finished photo, before its label)."""
         import cv2
@@ -632,8 +632,9 @@ class Api:
         job = self.db.get(path)
         if job is None or job["status"] not in ("done", "review"):
             return {"ok": False, "why": "This photo isn't finished yet."}
+        cfg = _cfg or self.cfg  # `_cfg`: the same photo framed or floored differently (touchup_reframe): redone from the original
         try:
-            kept = held.load(self._held_dir(), Path(path)) if job["status"] == "review" and self._held_dir() else None
+            kept = held.load(self._held_dir(), Path(path)) if _cfg is None and job["status"] == "review" and self._held_dir() else None
         except Exception:  # noqa: BLE001 -- a damaged kept copy: the photo is simply redone below
             kept = None
         if kept:
@@ -644,11 +645,11 @@ class Api:
             if img is None:
                 return {"ok": False, "can_relink": raw is None, "why": self._original_why(path, raw)}
             from pipeline.queue import outline_of
-            a = align.align_and_crop(img, self.cfg, naming.label_sku(Path(path).name, self.cfg),
+            a = align.align_and_crop(img, cfg, naming.label_sku(Path(path).name, self.cfg),
                                      hint=outline_of(Path(path), img, self.cfg, self.folders))  # on his outline if he drew one
-            r = retouch.smooth_reflections(a.image, self.cfg, a.floor_y, a.body_height, subject=a.subject)
+            r = retouch.smooth_reflections(a.image, cfg, a.floor_y, a.body_height, subject=a.subject)
             canvas = r.image
-            product, size = touchup.product_and_size(canvas, self.cfg, a.floor_y, a.body_height, subject=a.subject)
+            product, size = touchup.product_and_size(canvas, cfg, a.floor_y, a.body_height, subject=a.subject)
             found = touchup.find_reflections(canvas, product, size, self.cfg["touchup"], self.cfg["retouch"]["reflection_lift"])
         x, y, w, h = cv2.boundingRect(product)
         # Shown cropped square around the piece, so small reflections are easy to hit.
@@ -884,7 +885,7 @@ class Api:
 
     def _fixes(self) -> int:
         """Steps that changed the picture (a pick or a grow is not one)."""
-        return sum(1 for c in self._touch["changed"] if c)
+        return sum(1 for c in self._touch["changed"] if c) + (1 if self._touch.get("nudge") else 0)
 
     def _touch_reply(self, image: bool = True, **extra):
         """What the page needs after a step: the picture (unless it did not change), how many steps changed it (`fixes`) and
@@ -1068,6 +1069,91 @@ class Api:
             t["stack"][-1], stroke, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]), ignore=self._pending(set())),
             repairs=True)
 
+    def touchup_soften(self, points: list, radius: float, strength: float = 0.5):
+        """Soften brush: lightens a black part-way toward the gold instead of removing it (strength 1 = Heal)."""
+        from image_engine import edittools, touchup
+        t = self._touch
+        s = min(1.0, max(0.05, float(strength)))
+        lcfg, tcfg = self.cfg["retouch"]["reflection_lift"], self.cfg["touchup"]
+
+        def make(stroke, w, r):
+            prev = t["stack"][-1]
+            healed = touchup.fill_reflection(prev, stroke, t["product"], t["size"], tcfg, lcfg, seed=len(t["stack"]),
+                                             ignore=self._pending(set()))
+            return edittools.soften(prev, healed, w, s)
+        return self._brush_edit("soften", points, radius, make, strength=round(s, 2), learn=False)
+
+    def touchup_blend(self, points: list, radius: float, strength: float = 0.7):
+        """Blend brush: evens out the area under the brush with the piece around it."""
+        from image_engine import edittools
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        s = min(1.0, max(0.05, float(strength)))
+        on = self._inside() if t["keeps"][-1] is None else self._inside() & ~t["keeps"][-1]
+        return self._brush_edit("blend", points, radius,
+                                lambda stroke, w, r: edittools.blend(t["stack"][-1], w, on, s, max(2.0, r * 0.4)),
+                                strength=round(s, 2), learn=False)
+
+    def touchup_smudge(self, points: list, radius: float, strength: float = 0.6):
+        """Smudge brush: drags the picture along the stroke."""
+        from image_engine import edittools
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        s = min(1.0, max(0.05, float(strength)))
+        pts = self._px(points)
+        if len(pts) < 2:
+            return {"ok": False, "why": "Drag along the photo to smudge."}
+        return self._brush_edit("smudge", points, radius, lambda stroke, w, r: edittools.smudge(t["stack"][-1], pts, r, s),
+                                strength=round(s, 2), learn=False)
+
+    def touchup_reframe(self, dy: float = 0.0, scale: float = 0.0, floor: float = 1.0):
+        """Frame and floor nudges: the photo is redone from its original with the piece moved up or down (`dy`, a share of the
+        height), made bigger or smaller (`scale`, a share of its size) and the floor reflection stronger or weaker (`floor`,
+        1 = as the tool does it). Only before other fixes (they would be lost); the original must still be there."""
+        import copy
+        from image_engine import align, naming
+        t = self._touch
+        if t is None:
+            return {"ok": False, "why": "Open a photo first."}
+        if self._fixes() - (1 if t.get("nudge") else 0) > 0:
+            return {"ok": False, "why": "Frame the photo first, before the fixes: it is rebuilt from the original, so they would be lost. "
+                                        "Undo them, or save, then reopen."}
+        dy, scale, floor = (min(hi, max(lo, float(v))) for v, lo, hi in ((dy, -0.12, 0.12), (scale, -0.25, 0.25), (floor, 0.0, 1.5)))
+        path, actions = t["path"], list(t["actions"])
+        cfg2 = copy.deepcopy(self.cfg)
+        kind = align.kind_of(cfg2, naming.label_sku(Path(path).name, self.cfg))
+        acfg = cfg2["alignment"]["by_kind"][kind] if kind else cfg2["alignment"]
+        acfg["target_fill_ratio"] = acfg["target_fill_ratio"] * (1 + scale)
+        acfg["body_centre_y"] = acfg["body_centre_y"] + dy
+        cfg2["retouch"]["reflection_fade"]["strength"] = cfg2["retouch"]["reflection_fade"]["strength"] * floor
+        try:
+            opened = self.touchup_open(path, _cfg=cfg2)
+        except Exception:  # noqa: BLE001 -- a stop in the middle leaves the photo as it was
+            return {"ok": False, "why": "Couldn't frame it that way. Try a smaller change."}
+        if not opened.get("ok"):
+            return opened
+        t = self._touch
+        t["actions"] = actions
+        if abs(dy) > 1e-6 or abs(scale) > 1e-6 or abs(floor - 1.0) > 1e-6:
+            t["nudge"] = {"dy": round(dy, 3), "scale": round(scale, 3), "floor": round(floor, 3)}
+            t["actions"].append({"tool": "frame", **t["nudge"], "kind": kind, "learn": False})
+        else:
+            t["actions"].append({"tool": "frame", "dy": 0, "scale": 0, "floor": 1.0, "kind": kind, "reset": True, "learn": False})
+        return self._touch_reply()
+
+    def _measure_final(self):
+        """For the learning log: how the finished photo is framed (fill, centre, floor brightness), measured the way the
+        tool frames, next to what he did by hand. Recorded only; nothing automatic reads it."""
+        from calibration import learn
+        t = self._touch
+        try:
+            d = learn.framing_detail(t["stack"][-1], self.cfg)
+        except Exception:  # noqa: BLE001
+            d = None
+        t["actions"].append({"tool": "final", **(d or {"none": True}), "nudged": bool(t.get("nudge")), "learn": False})
+
     def touchup_clone(self, src: list, points: list, radius: float):
         """Clone stamp: paints with the picture from `src` (a point he picked, as shares of the view), moved along with the brush."""
         t = self._touch
@@ -1173,6 +1259,7 @@ class Api:
             return {"ok": False, "why": gone}
         written = save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
         self.db.update_result(t["path"], exports=[str(p) for p in written])  # where they are now, for the photo's view
+        self._measure_final()
         self._log_touch()
         self._thumbs.clear()
         t["logged"] = True
@@ -1201,6 +1288,7 @@ class Api:
         if gone := folder_gone(Path(t["path"]), self.cfg, self.folders):
             return {"ok": False, "why": gone}
         written = save_finished(t["stack"][-1], Path(t["path"]), self.cfg, self.folders)
+        self._measure_final()
         self._log_touch()
         removed = sum(t["batch"])
         result = json.loads(job["result_json"] or "{}")

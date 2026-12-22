@@ -108,3 +108,76 @@ def recolour(bgr: np.ndarray, weights: np.ndarray, hue: float = 0.0, sat: float 
     out = bgr.copy()
     out[y0:y1, x0:x1] = np.clip((sub * (1 - w) + back * w) * 255 + 0.5, 0, 255).astype(np.uint8)
     return out
+
+
+def soften(bgr: np.ndarray, healed: np.ndarray, weights: np.ndarray, strength: float) -> np.ndarray:
+    """Soften: lighten a black part-way toward the gold it would be rebuilt as (`healed`), blended by `weights` x `strength`.
+    Strength 1 is the same as Heal; less leaves a faint ghost of the reflection."""
+    ys, xs = np.nonzero(weights > 0.002)
+    if not len(ys):
+        return bgr
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    a = (weights[y0:y1, x0:x1] * float(min(1.0, max(0.0, strength))))[..., None]
+    out = bgr.copy()
+    out[y0:y1, x0:x1] = np.clip(bgr[y0:y1, x0:x1] * (1 - a) + healed[y0:y1, x0:x1] * a + 0.5, 0, 255).astype(np.uint8)
+    return out
+
+
+def blend(bgr: np.ndarray, weights: np.ndarray, on: np.ndarray, strength: float, sigma: float) -> np.ndarray:
+    """Blend: even out the area under the brush by pulling it toward the average of the piece around it (a blur that only
+    looks at pixels inside the piece, so the backdrop never bleeds in), blended by `weights` x `strength`."""
+    ys, xs = np.nonzero(weights > 0.002)
+    if not len(ys):
+        return bgr
+    H, W = weights.shape
+    pad = int(3 * sigma) + 2
+    y0, y1, x0, x1 = max(0, ys.min() - pad), min(H, ys.max() + pad + 1), max(0, xs.min() - pad), min(W, xs.max() + pad + 1)
+    sub = bgr[y0:y1, x0:x1].astype(np.float32)
+    m = on[y0:y1, x0:x1].astype(np.float32)
+    num = cv2.GaussianBlur(sub * m[..., None], (0, 0), sigma)
+    den = cv2.GaussianBlur(m, (0, 0), sigma)[..., None]
+    blur = np.where(den > 1e-3, num / np.maximum(den, 1e-3), sub)
+    a = (weights[y0:y1, x0:x1] * float(min(1.0, max(0.0, strength))))[..., None]
+    out = bgr.copy()
+    out[y0:y1, x0:x1] = np.clip(sub * (1 - a) + blur * a + 0.5, 0, 255).astype(np.uint8)
+    return out
+
+
+def smudge(bgr: np.ndarray, pts, r: int, strength: float = 0.6) -> np.ndarray:
+    """Smudge: drag the picture along the stroke, like a finger through wet paint. A patch the size of the brush is carried
+    from the start of the stroke and laid down a little at each step, picking up what is under it as it goes."""
+    pts = np.asarray(pts, np.float64).reshape(-1, 2)
+    if len(pts) < 2:
+        return bgr
+    H, W = bgr.shape[:2]
+    R = max(2, int(r))
+    pts = np.clip(pts, [0, 0], [W - 1, H - 1])
+    seg = np.hypot(*np.diff(pts, axis=0).T)
+    total = float(seg.sum())
+    if total < 1:
+        return bgr
+    n = min(600, int(total / max(1.0, R / 3)) + 1)
+    d = np.r_[0.0, np.cumsum(seg)]
+    t = np.linspace(0.0, total, n + 1)
+    xs, ys = np.interp(t, d, pts[:, 0]), np.interp(t, d, pts[:, 1])
+    bx0, bx1 = max(0, int(xs.min()) - R - 1), min(W, int(xs.max()) + R + 2)
+    by0, by1 = max(0, int(ys.min()) - R - 1), min(H, int(ys.max()) + R + 2)
+    pad = R + 1
+    img = cv2.copyMakeBorder(bgr[by0:by1, bx0:bx1], pad, pad, pad, pad, cv2.BORDER_REFLECT).astype(np.float32)
+    yy, xx = np.mgrid[-R:R + 1, -R:R + 1]
+    fall = (np.clip(1 - np.hypot(xx, yy) / R, 0, 1) ** 0.7)[..., None] * float(min(1.0, max(0.05, strength)))
+    carry = None
+    for x, y in zip(xs, ys):
+        cx, cy = int(round(x)) - bx0 + pad, int(round(y)) - by0 + pad
+        patch = img[cy - R:cy + R + 1, cx - R:cx + R + 1]
+        if patch.shape[:2] != (2 * R + 1, 2 * R + 1):
+            continue
+        before = patch.copy()
+        if carry is not None:
+            patch[:] = before * (1 - fall) + carry * fall
+            carry = carry * 0.6 + before * 0.4
+        else:
+            carry = before
+    out = bgr.copy()
+    out[by0:by1, bx0:bx1] = np.clip(img[pad:-pad, pad:-pad] + 0.5, 0, 255).astype(np.uint8)
+    return out

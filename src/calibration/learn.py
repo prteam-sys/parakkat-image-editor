@@ -192,6 +192,13 @@ def attach_version(root: Path, raw: Path, finished: Path | None, version: Path, 
     shutil.copy2(version, d / f"sanal{version.suffix.lower()}")
     fr = framing_of(mine, cfg)
     review["sanal"] = {"file": version.name, "fill": fr and fr[0], "centre": fr and fr[1]}
+    try:  # recorded only: how his version differs from the tool's (framing and floor); no automatic setting reads it
+        tool_img = read_image(finished) if finished else None
+        td, md = tool_img is not None and framing_detail(tool_img, cfg), framing_detail(mine, cfg)
+        if td and md:
+            review["compare"] = {"tool": td, "his": md, "gap": {k: round(td[k] - md[k], 4) for k in ("fill", "centre", "floor")}}
+    except Exception:  # noqa: BLE001 -- a comparison that fails is just not recorded
+        review.pop("compare", None)
     review["verdict"] = "needs_work"  # he made his own: the tool's wasn't right as it was
     _write(d, review)
     if library:
@@ -442,6 +449,17 @@ def pointed_counts(reviews: list[dict]) -> dict:
             "outline_match": overlaps[len(overlaps) // 2] if overlaps else None}
 
 
+def compare_summary(reviews: list[dict]) -> dict | None:
+    """His own versions against the tool's (reviews with a `compare`): how many, and the typical gap in fill, centre and
+    floor brightness (median; `bias` keeps the sign: tool minus his). None when there are none. Information only."""
+    gaps = [r["compare"]["gap"] for r in reviews if r.get("compare")]
+    if not gaps:
+        return None
+    med = lambda xs: sorted(xs)[len(xs) // 2]
+    return {"n": len(gaps), **{k: {"typical": round(med([abs(g[k]) for g in gaps]), 4), "bias": round(med([g[k] for g in gaps]), 4)}
+                                for k in ("fill", "centre", "floor")}}
+
+
 def summary(reviews: list[dict], cfg: dict, touchups: list[dict] = ()) -> dict:
     done = [r for r in reviews if r.get("verdict")]
     by_version: dict = {}
@@ -467,6 +485,7 @@ def summary(reviews: list[dict], cfg: dict, touchups: list[dict] = ()) -> dict:
         "finder": finder_counts(list(touchups), cfg),
         "reflections": ev,
         "pointed": pointed_counts(done),
+        "compare": compare_summary(done),
     }
 
 

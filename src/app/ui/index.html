@@ -152,12 +152,12 @@
   .rvp-main { min-width: 0; }
   .rvp-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-  .seg button { background: var(--panel-2); color: var(--text); border: 0; border-right: 1px solid var(--line); padding: 7px 12px; font: inherit; cursor: pointer; }
+  .seg button { background: var(--panel-2); color: var(--text); border: 0; border-right: 1px solid var(--line); padding: 7px 9px; font: inherit; cursor: pointer; }
   .seg button:last-child { border-right: 0; }
   .seg button.on { background: #ff2bd6; color: #fff; }
   .brush { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
   .brush input { width: 90px; }
-  .rvp-fig { position: relative; margin: 0 auto; width: min(100%, max(320px, calc(100vh - 290px))); background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; cursor: crosshair; user-select: none; -webkit-user-select: none; touch-action: none; }
+  .rvp-fig { position: relative; margin: 0 auto; width: min(100%, max(320px, calc(100vh - 290px - var(--tb, 0px)))); background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; cursor: crosshair; user-select: none; -webkit-user-select: none; touch-action: none; }
   .rvp-fig::before { content: ""; display: block; padding-top: 100%; }  /* a square without relying on aspect-ratio */
   .rvp-fig[data-tool="move"] { cursor: grab; } .rvp-fig.moving { cursor: grabbing !important; }
   .rvp-fig[data-tool="paint"] { cursor: none; }
@@ -185,7 +185,7 @@
   .rvp-side .tag { margin: 0 4px 6px 0; }
   /* the buttons that save stay on screen: the side panel scrolls by itself and the bar sticks to the bottom of the window */
   .rvp.eyes .rvp-side { max-height: calc(100vh - 260px); overflow-y: auto; padding-right: 6px; }
-  .rvp.eyes .rvp-fig { width: min(100%, max(300px, calc(100vh - 345px))); }  /* one more row of controls above the photo */
+  .rvp.eyes .rvp-fig { width: min(100%, max(300px, calc(100vh - 345px - var(--tb, 0px)))); }  /* one more row of controls above the photo */
   .rvp .touch-bar { position: sticky; bottom: 0; z-index: 3; margin: 12px -20px -18px; padding: 12px 20px 16px; background: #14120f; border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); }
   .rvp-side textarea { min-height: 60px; margin-top: 4px; }
   .rvp-side h4 { margin: 12px 0 6px; font-size: 12.5px; color: var(--faint); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
@@ -199,8 +199,11 @@
   #rvp-svg .pick { fill: rgba(255, 59, 59, .45); stroke: #ff3b3b; stroke-width: 3.5px; }
   #rvp-svg .keep { fill: rgba(60, 140, 255, .18); stroke: #4aa3ff; stroke-width: 3px; stroke-dasharray: 3 5; }
   #rvp-svg .src { fill: none; stroke: #3ddc97; stroke-width: 3px; vector-effect: non-scaling-stroke; }
-  .rvp-fig[data-tool="eraser"], .rvp-fig[data-tool="heal"], .rvp-fig[data-tool="keep"], .rvp-fig[data-tool="clone"], .rvp-fig[data-tool="colour"] { cursor: none; }
+  .rvp-fig[data-tool="eraser"], .rvp-fig[data-tool="heal"], .rvp-fig[data-tool="keep"], .rvp-fig[data-tool="clone"], .rvp-fig[data-tool="colour"],
+  .rvp-fig[data-tool="soften"], .rvp-fig[data-tool="blend"], .rvp-fig[data-tool="smudge"] { cursor: none; }
   .rvp-fig[data-tool="magic"] { cursor: crosshair; }
+  .frame-box { display: grid; gap: 6px; margin-bottom: 10px; font-size: 12.5px; color: var(--muted); }
+  .frame-box label { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 8px; }
   .tool-opts { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
   .tool-opts label { display: inline-flex; align-items: center; gap: 6px; }
   .tool-opts input[type=range] { width: 110px; }
@@ -505,6 +508,9 @@
                 <button id="tool-keep" onclick="setTool('keep')" title="Paint what must be left alone (K)">🛡 Keep</button>
                 <button id="tool-clone" onclick="setTool('clone')" title="Copy texture from one place to another: click the source, then paint (S)">⎘ Clone</button>
                 <button id="tool-colour" onclick="setTool('colour')" title="Change the colour under the brush by hand: never learned (C)">🎨 Colour</button>
+                <button id="tool-soften" onclick="setTool('soften')" title="Lighten a black part-way instead of removing it (F)">◐ Soften</button>
+                <button id="tool-blend" onclick="setTool('blend')" title="Even out the area under the brush with the piece around it (L)">≈ Blend</button>
+                <button id="tool-smudge" onclick="setTool('smudge')" title="Drag the picture along your stroke (G)">☞ Smudge</button>
               </div>
               <div class="seg labels" id="eyes-labels" role="group" aria-label="What a mark means" hidden></div>
               <label class="brush" id="rvp-brushbox" hidden>Brush <input type="range" id="rvp-brush-size" min="6" max="90" value="22" oninput="setBrush(this.value)"></label>
@@ -517,6 +523,7 @@
             <div class="tool-opts" id="tool-opts" hidden>
               <label id="opt-magic" hidden>Look-alike range <input type="range" id="magic-tol" min="0" max="100" value="50" title="How alike the other blacks must be: low = only very similar ones, high = any dark patch of about the same kind"></label>
               <span id="opt-clone" hidden><span id="clone-state">Click the part to copy from, then paint where it should go.</span> <button class="btn small" onclick="cloneReset()">Set source again</button></span>
+              <span id="opt-strength" hidden><label>Strength <input type="range" id="str-val" min="5" max="100" value="60"></label></span>
               <span id="opt-colour" hidden>
                 <label>Hue <input type="range" id="col-hue" min="-45" max="45" value="0"></label>
                 <label>Colourfulness <input type="range" id="col-sat" min="-80" max="80" value="0"></label>
@@ -551,7 +558,16 @@
               <p class="muted" style="font-size:12.5px"><b>Magic</b> picks the blacks that look like the one you tap. <b>Eraser</b> takes a part out of an outline.
                 <b>Heal</b> rebuilds any spot you paint from the gold around it. <b>Keep</b> marks an area to leave alone. <b>Clone</b> copies texture
                 from one place to another (click the source first). <b>Colour</b> changes the colour under the brush by hand: the tool never learns that,
-                it keeps gold exactly as shot. Undo takes the last step back.</p>
+                it keeps gold exactly as shot. <b>Soften</b> lightens a black part-way, <b>Blend</b> evens out a patch, <b>Smudge</b> drags the picture along your stroke.
+                Undo takes the last step back.</p>
+              <h4>Frame and floor</h4>
+              <p class="muted" style="font-size:12.5px">Move or resize the piece, or change the floor reflection. The photo is rebuilt from the original, so do this <b>before</b> the fixes.</p>
+              <div class="frame-box">
+                <label>Up / down <input type="range" id="fr-dy" min="-12" max="12" value="0"></label>
+                <label>Size <input type="range" id="fr-sc" min="-25" max="25" value="0"></label>
+                <label>Floor reflection <input type="range" id="fr-fl" min="0" max="150" value="100"></label>
+                <div><button class="btn small" onclick="frameApply()">Apply</button> <button class="btn small" onclick="frameReset()">Back to the tool's own</button></div>
+              </div>
               <div id="rvp-list"></div>
               <label class="switch"><input type="checkbox" id="rvp-hide" onchange="rvDraw()"> Hide the outlines</label>
               <p class="muted" style="margin-top:12px">Nothing is saved until you press the button below.</p>
@@ -616,6 +632,8 @@
         <p class="muted" id="lr-finder" style="margin:0"></p>
         <h3 style="margin-top:18px">What the tool has learned from your removals</h3>
         <div id="lr-learned" class="muted"></div>
+        <h3 style="margin-top:18px">Your own versions against the tool's</h3>
+        <div id="lr-compare" class="muted"></div>
         <h3 style="margin-top:18px">What you pointed at and gave yourself</h3>
         <div id="lr-pointed" class="muted"></div>
       </div>
@@ -1338,6 +1356,8 @@ function renderLearning(s) {
   $('#lr-finder').textContent = f && f.photos
     ? `${f.fixed} of ${f.shown} outlines you fixed · ${f.missed} reflections you found yourself · ${f.photos} photos`
     : 'Nothing yet: open a photo marked ◐ in Edit and pick its reflections.';
+  const C = s.compare;
+  $('#lr-compare').textContent = C ? `On ${plural(C.n, 'photo', 'photos')} you made yourself, the tool's framing differs by ${(100 * C.fill.typical).toFixed(1)}% in size and ${(100 * C.centre.typical).toFixed(1)}% in height, and its floor reflection by ${C.floor.typical.toFixed(1)} lightness. Recorded for you to see; nothing changes by itself.` : 'Attach your own version of a photo (in Reviews) and the tool measures how it differs.';
   const L = s.reflections, pct = (g) => g.n ? `${g.right} of ${g.n} right (${Math.round(100 * g.precision)}%)` : 'nothing rated that high yet';
   $('#lr-learned').replaceChildren(...(L && L.photos ? [
     h('p', { style: 'margin:0 0 6px' }, `Learned from ${L.outlines} patches in ${plural(L.photos, 'photo', 'photos')}: you removed ${L.removed}` +
@@ -1679,7 +1699,9 @@ async function detailLoad() {
   d.onload = () => { if (tok === detailTok) d.hidden = false; };
   d.src = r.image;
 }
-const BRUSH = new Set(['paint', 'eraser', 'heal', 'keep', 'clone', 'colour']);
+const BRUSH = new Set(['paint', 'eraser', 'heal', 'keep', 'clone', 'colour', 'soften', 'blend', 'smudge']);
+const STRENGTH = new Set(['soften', 'blend', 'smudge']);
+const strengthNow = () => +$('#str-val').value / 100;
 const TOOL_HINT = {
   magic: 'Tap one black: the blacks that look like it are picked too. Change the range and tap again for more or fewer.',
   paint: 'Paint over the black to remove. Zoom in for the fine edges; paint again to add to it.',
@@ -1688,14 +1710,19 @@ const TOOL_HINT = {
   keep: 'Paint what must be left alone: outlines there are dropped, and nothing there can be picked or healed.',
   clone: 'Click the part to copy from, then paint where it should go. Alt-click picks a new source.',
   colour: 'Set the sliders, then paint: the colour under the brush changes by hand. The tool never learns this.',
+  soften: 'Paint over a black: it is lightened part-way toward the gold, not removed. Strength 100 is the same as Heal.',
+  blend: 'Paint over a patch: it is evened out with the piece around it.',
+  smudge: 'Drag along the picture: it is pulled along your stroke, like a finger through wet paint.',
   move: 'Drag the photo to move it.',
 };
 function setTool(t) {
   tool = t; $('#rvp-fig').dataset.tool = t;
-  for (const k of ['pick', 'magic', 'paint', 'eraser', 'heal', 'keep', 'clone', 'colour', 'move']) $('#tool-' + k).classList.toggle('on', k === t);
+  for (const k of ['pick', 'magic', 'paint', 'eraser', 'heal', 'keep', 'clone', 'colour', 'soften', 'blend', 'smudge', 'move']) $('#tool-' + k).classList.toggle('on', k === t);
   $('#rvp-brushbox').hidden = !BRUSH.has(t); brushHide();
   $('#opt-magic').hidden = t !== 'magic'; $('#opt-clone').hidden = t !== 'clone'; $('#opt-colour').hidden = t !== 'colour';
-  $('#tool-opts').hidden = !['magic', 'clone', 'colour'].includes(t);
+  $('#opt-strength').hidden = !STRENGTH.has(t);
+  $('#tool-opts').hidden = !['magic', 'clone', 'colour', 'soften', 'blend', 'smudge'].includes(t);
+  fitFig();
   rvState(rv.eyes ? (t === 'move' ? TOOL_HINT.move : undefined) : TOOL_HINT[t]);
   if (rv.open && !rv.eyes) rvDraw();
 }
@@ -1761,6 +1788,9 @@ async function rvUp(e) {
     if (tool === 'heal') return rvEdit(() => api().touchup_heal(pts, r), 'Healing…', () => 'Healed. Zoom in to check; Undo takes it back.');
     if (tool === 'keep') return rvEdit(() => api().touchup_keep(pts, r), 'Keeping that area…', (a) => a.dropped ? `That area is left alone: ${plural(a.dropped, 'outline', 'outlines')} dropped.` : 'That area is left alone: nothing there can be picked.');
     if (tool === 'clone') return rvEdit(() => api().touchup_clone(cloneSrc, pts, r), 'Cloning…', () => 'Cloned. Zoom in to check; Undo takes it back.');
+    if (tool === 'soften') return rvEdit(() => api().touchup_soften(pts, r, strengthNow()), 'Softening…', () => 'Softened. Zoom in to check; Undo takes it back.');
+    if (tool === 'blend') return rvEdit(() => api().touchup_blend(pts, r, strengthNow()), 'Blending…', () => 'Blended. Zoom in to check; Undo takes it back.');
+    if (tool === 'smudge') return rvEdit(() => api().touchup_smudge(pts, r, strengthNow()), 'Smudging…', () => 'Smudged. Zoom in to check; Undo takes it back.');
     if (tool === 'colour') return rvEdit(() => api().touchup_colour(pts, r, colourNow().hue, colourNow().sat, colourNow().light), 'Changing the colour…', () => 'Colour changed by hand. Undo takes it back.');
     return rvPoint(() => api().touchup_paint(pts, r), 'Looking at what you painted…');
   }
@@ -1795,6 +1825,17 @@ async function rvApply() {  // removes the picked ones in one step
 // ---- the hand tools (0.17.0): magic picker, eraser, heal, keep, clone stamp, colour. Each is one call to the tool; Undo takes the last back.
 const colourNow = () => ({ hue: +$('#col-hue').value, sat: +$('#col-sat').value, light: +$('#col-light').value });
 function colourReset() { for (const k of ['hue', 'sat', 'light']) $('#col-' + k).value = 0; }
+const frameNow = () => ({ dy: +$('#fr-dy').value / 100, sc: +$('#fr-sc').value / 100, fl: +$('#fr-fl').value / 100 });
+function frameApply() { const f = frameNow(); return rvEdit(() => api().touchup_reframe(f.dy, f.sc, f.fl), 'Rebuilding from the original (a few seconds)…', () => 'Framed. The fixes start from this picture.'); }
+function frameReset() { $('#fr-dy').value = 0; $('#fr-sc').value = 0; $('#fr-fl').value = 100; return frameApply(); }
+function fitFig() {  // the photo gets the height the toolbar rows leave it (they wrap in a narrow window)
+  const tl = document.querySelector('.rvp-tools'), fig = $('#rvp-fig'), op = $('#tool-opts'), first = tl && tl.querySelector('.seg');
+  if (!tl || !fig || !first) return;
+  const extra = Math.max(0, tl.offsetHeight - first.offsetHeight) + (op.hidden ? 0 : op.offsetHeight + 8);
+  fig.style.setProperty('--tb', extra + 'px');
+}
+if (window.ResizeObserver) setTimeout(() => { const tl = document.querySelector('.rvp-tools'); if (tl) new ResizeObserver(fitFig).observe(tl); fitFig(); }, 0);
+addEventListener('resize', fitFig);
 function cloneNote() { $('#clone-state').textContent = cloneSrc ? 'Source set (the green cross). Paint where it should go; Alt-click picks another source.' : 'Click the part to copy from, then paint where it should go.'; }
 function cloneReset() { cloneSrc = null; cloneNote(); rvDraw(); }
 function cloneMarker() {
@@ -1892,7 +1933,7 @@ document.addEventListener('keydown', (e) => {
   else if ((e.key === 'p' || e.key === 'P') && !rv.eyes) setTool('pick');
   else if (e.key === 'b' || e.key === 'B') setTool('paint');
   else if (e.key === 'h' || e.key === 'H') setTool('move');
-  else if (!rv.eyes && !e.ctrlKey && !e.metaKey && e.key.length === 1 && 'mejksc'.includes(e.key.toLowerCase())) setTool({ m: 'magic', e: 'eraser', j: 'heal', k: 'keep', s: 'clone', c: 'colour' }[e.key.toLowerCase()]);
+  else if (!rv.eyes && !e.ctrlKey && !e.metaKey && e.key.length === 1 && 'mejkscflg'.includes(e.key.toLowerCase())) setTool({ m: 'magic', e: 'eraser', j: 'heal', k: 'keep', s: 'clone', c: 'colour', f: 'soften', l: 'blend', g: 'smudge' }[e.key.toLowerCase()]);
   else if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); if (!spaceDown) { spaceDown = true; $('#rvp-fig').dataset.tool = 'move'; brushHide(); } }
   else if (e.key.startsWith('Arrow') && view.z > 1 && e.target.type !== 'range') {
     e.preventDefault(); const k = 60;
