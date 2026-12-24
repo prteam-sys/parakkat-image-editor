@@ -304,6 +304,40 @@ def piece_hint(root: Path, raw: Path, bgr: np.ndarray, cfg: dict) -> np.ndarray 
     return cv2.morphologyEx(np.maximum(keep, strokes), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
 
 
+def photo_cfg(root: Path, raw: Path, cfg: dict) -> tuple[dict, list[str]]:
+    """The settings for re-editing THIS photo with what he said about it: each "too big / too small / too high / too low /
+    gold too dark / gold too bright / floor too weak / floor too strong" tag moves its value one learning step (both ways
+    on one knob cancel). Returns (a copy of the settings, what was changed in words); the settings themselves are untouched."""
+    import copy
+    r = load(root, raw)
+    if not r or not r.get("tags"):
+        return cfg, []
+    steps = cfg["learning"]["step"]
+    kind = align.kind_of(cfg, naming.label_sku(Path(raw).name, cfg))
+    out, said = copy.deepcopy(cfg), []
+    for knob in ("fill", "centre", "lift", "shadow"):
+        moves = {_STEPS[t][1] for t in r["tags"] if t in _STEPS and _STEPS[t][0] == knob}
+        if len(moves) != 1:
+            continue
+        cur, path = _current(out, knob, kind if kind in out["alignment"]["by_kind"] else "other")
+        new = cur + moves.pop() * steps[knob]
+        node = out
+        for k in path[:-1]:
+            node = node[k]
+        node[path[-1]] = new
+        said.append(_say(knob, kind, cur, new))
+    return out, said
+
+
+def has_feedback(root: Path, raw: Path, cfg: dict) -> bool:
+    """Did he say something this photo's re-edit can act on: a piece outline, or a size / position / gold / floor tag that
+    does not cancel (too big AND too small say nothing)?"""
+    r = load(root, raw)
+    if not r:
+        return False
+    return bool(photo_cfg(root, raw, cfg)[1]) or any(g.get("label") == "piece" for g in (r.get("regions") or []) + (r.get("piece_regions") or []))
+
+
 # ---------------- learning ----------------
 def _target(review: dict, knob: str, step: float) -> float | None:
     """What this review says the value should have been."""

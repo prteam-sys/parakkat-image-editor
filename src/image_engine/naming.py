@@ -215,8 +215,9 @@ wrong here</i>, <i>A black reflection</i> or <i>Fine as it is</i> &mdash; and pa
 with the wheel, <i>Move</i> drags). Tick what is wrong, add a note and press <i>Save feedback</i>:
 it is saved with the photo and travels in <i>Send reviews</i>. Paint <i>The whole piece</i> over a photo
 the tool couldn't find the piece on and press <i>Save and try again</i>: the photo is edited again
-using your outline. <i>Add my version&hellip;</i> keeps your own retouch beside it; the tool learns
+using your outline. With marks or ticked problems on a photo, <i>Save and re-edit</i> edits it again with them: it moves the size, place, gold or floor one step the way you said. If that fails, it is logged. <i>Add my version&hellip;</i> keeps your own retouch beside it; the tool learns
 the size and place from it.</p>
+<p><b>Send log</b> (top bar or Edit tab): when something goes wrong the tool writes it to its log by itself and builds a small report (the text, a small preview of the photo, and your settings). Press <i>Send log</i>: the folder opens with the newest report zip; send that file to Vivek. A <i>Problem (N)</i> chip in the top bar shows when errors happened since the last send.</p>
 <p><b>Big black camera reflections</b> (the camera or the photographer mirrored as a
 black shape on polished gold): after the tool retouches a photo, it waits in the Edit tab; open it and you see
 the photo and the black patches it thinks are reflections outlined in

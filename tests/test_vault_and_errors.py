@@ -141,7 +141,7 @@ def test_a_batch_with_an_empty_file_stops_on_it_in_plain_words_and_goes_on(tmp_p
 def test_old_traceback_rows_and_crashes_show_a_short_reason_never_a_traceback():
     from app.main import _stopped_reason
     r, kind = _stopped_reason('Traceback (most recent call last):\n File "x", line 1\ncv2.error: boom')
-    assert kind == "crashed" and "Traceback" not in r and "Share logs" in r
+    assert kind == "crashed" and "Traceback" not in r and "Send log" in r
     assert _stopped_reason("Couldn't open the image file")[1] == "unreadable"
     assert _stopped_reason("Unsure about the crop/alignment (confidence 0.3)")[1] == "unsure"
     assert _stopped_reason("Doesn't match catalogue photo: x")[1] == "catalogue"
@@ -167,7 +167,7 @@ def test_a_failure_reaches_the_page_in_plain_words_in_the_same_shape(tmp_path):
     gone = _guard(_Broken.gone)(a)
     assert gone["ok"] is False and "RAW A-1_1.webp" in gone["why"] and "Find the original" in gone["why"]
     assert "Privacy & Security" in _guard(_Broken.denied)(a)["why"]
-    assert "KeyError" in _guard(_Broken.other)(a)["why"] and "Share logs" in _guard(_Broken.other)(a)["why"]
+    assert "KeyError" in _guard(_Broken.other)(a)["why"] and "Send log" in _guard(_Broken.other)(a)["why"]
     _strict(gone)
 
 

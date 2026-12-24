@@ -186,7 +186,7 @@ def _plain_error(e: Exception) -> str:
     if isinstance(e, MemoryError):
         return "The Mac ran out of memory on this photo. Close other apps and try again."
     return (f"Something went wrong ({type(e).__name__}: {e}). It is saved in the log: "
-            "press Share logs on the Feedback tab and send it.")
+            "press Send log (top bar or Edit tab) and send the file to Vivek.")
 
 
 def _guard(fn):
@@ -202,7 +202,8 @@ def _guard(fn):
         except Exception as e:  # noqa: BLE001 -- the page must always get an answer
             try:
                 feedback_log.log_error(Path(self.folders["logs"]), where=fn.__name__, error=repr(e),
-                                       trace="".join(traceback.format_exc().splitlines(True)[-6:]))
+                                       trace="".join(traceback.format_exc().splitlines(True)[-6:]),
+                                       file=args[0] if args and isinstance(args[0], str) and Path(args[0]).suffix else None)
             except Exception:  # noqa: BLE001
                 pass
             return {"ok": False, "why": _plain_error(e)}
@@ -229,7 +230,7 @@ def _stopped_reason(reason: str | None) -> tuple[str | None, str | None]:
         return (reason if reason.startswith("Couldn't open this photo") else
                 "Couldn't open this photo. The file may be empty, damaged, or not copied over completely. Try it again."), "unreadable"
     if reason.startswith(("Traceback", "interrupted twice", "The tool crashed")):
-        return ("The tool hit an error on this photo. Try again; if it comes back, press Share logs on the Feedback tab "
+        return ("The tool hit an error on this photo. Try again; if it comes back, press Send log (top bar or Edit tab) "
                 "and send it."), "crashed"
     if reason.startswith("The tool hit an error"):
         return reason, "crashed"
@@ -269,13 +270,22 @@ class Api:
         threading.Thread(target=self._check_update_quietly, daemon=True).start()
         threading.Thread(target=self._housekeeping, daemon=True).start()
 
+    def _err(self, where: str, e: Exception | None = None, error: str = "", file: str | None = None) -> None:
+        """A real failure that is handled in words for the page: also in the log (and a report zip), so Vivek sees it."""
+        import traceback
+        try:
+            feedback_log.log_error(Path(self.folders["logs"]), where=where, error=repr(e) if e is not None else error,
+                                   trace="".join(traceback.format_exc().splitlines(True)[-6:]) if e is not None else "", file=file)
+        except Exception:  # noqa: BLE001 -- reporting is never a failure of its own
+            pass
+
     def _housekeeping(self):
         """Once at start: kept copies of photos finished long ago are removed (the setting vault.keep_days)."""
         try:
             vault.prune(self._vault_dir(), self.db.jobs(("pending", "processing", "review", "done", "exception", "failed", "handled"), 10**7),
                         float(self.cfg.get("vault", {}).get("keep_days", 120)))
-        except Exception:  # noqa: BLE001 -- tidying up must never matter
-            pass
+        except Exception as e:  # noqa: BLE001 -- tidying up never stops the app, but a permanent failure is reported
+            self._err("vault clean-up", e)
 
     def _reload(self):
         self.cfg = load_config()
@@ -318,8 +328,10 @@ class Api:
                     self._scan()
                     if not self._paused:
                         self._start_batch()
-            except Exception:  # noqa: BLE001 -- a missing/unplugged folder must not kill the loop
-                pass
+            except Exception as e:  # noqa: BLE001 -- a missing/unplugged folder must not kill the loop; a new kind of failure is reported once
+                if repr(e) != getattr(self, "_watch_err", None):
+                    self._watch_err = repr(e)
+                    self._err("watch folder", e)
             time.sleep(WATCH_EVERY_SEC)
 
     def start(self):
@@ -355,7 +367,14 @@ class Api:
             "output_location": self.cfg["output_location"], "watch_folder": self.cfg["watch_folder"],
             "sku": self._sku, "finish_review": self.cfg["finish_review"]["enabled"],
             "update": self._update, "automation": self._automation(),
+            "problems": self._problems(),
         }
+
+    def _problems(self) -> dict:
+        try:
+            return feedback_log.unsent_errors(Path(self.folders["logs"]))
+        except Exception:  # noqa: BLE001 -- the chip is information: never worth a failure of the state
+            return {"n": 0, "latest": "", "zip": ""}
 
     def _automation(self) -> dict:
         """What the tool does with the black reflections now: its earned mode, and the bar it must clear (from the settings)."""
@@ -485,7 +504,14 @@ class Api:
         return {"ok": f is not None, "why": why}
 
     def retry(self, path: str):
+        from calibration import learn
         ok = self.db.retry(path)
+        if ok:
+            root = Path(self.folders["reviews"])
+            if learn.has_feedback(root, Path(path), self.cfg):
+                r = learn.load(root, Path(path)) or {}
+                feedback_log._append(Path(self.folders["logs"]), {"type": "reedit", "ts": time.time(), "file": path,
+                                                                  "tags": r.get("tags", []), "note": r.get("note", "")})
         if ok and not self._paused:
             self._start_batch()
         return {"ok": ok}
@@ -607,6 +633,8 @@ class Api:
                 ok = False
                 buf.write(repr(e))
             last = [x for x in buf.getvalue().splitlines() if x.strip()]
+            if not ok:
+                self._err("self-check", error=(last[-1] if last else "failed")[:300] + " | " + buf.getvalue()[-800:])
             self._selfcheck = {"running": False, "pass": ok, "line": (last[-1] if last else "")[:300], "secs": round(time.time() - self._selfcheck["started"])}
         threading.Thread(target=go, daemon=True).start()
         return {"ok": True, **self._selfcheck}
@@ -1047,7 +1075,8 @@ class Api:
         prev = t["stack"][-1]
         try:
             out = make(stroke, weights, r)
-        except Exception:  # noqa: BLE001 -- e.g. nothing left to rebuild it from: said in words, nothing is changed
+        except Exception as e:  # noqa: BLE001 -- e.g. nothing left to rebuild it from: said in words, nothing is changed, and logged
+            self._err("touch-up " + tool, e, file=t["path"])
             return {"ok": False, "why": "That area could not be rebuilt. Paint a smaller area, closer to the gold.", "cands": self._touch_cands()}
         if isinstance(out, dict):  # the tool said why not
             return out
@@ -1130,7 +1159,8 @@ class Api:
         cfg2["retouch"]["reflection_fade"]["strength"] = cfg2["retouch"]["reflection_fade"]["strength"] * floor
         try:
             opened = self.touchup_open(path, _cfg=cfg2)
-        except Exception:  # noqa: BLE001 -- a stop in the middle leaves the photo as it was
+        except Exception as e:  # noqa: BLE001 -- a stop in the middle leaves the photo as it was
+            self._err("touch-up frame and floor", e, file=path)
             return {"ok": False, "why": "Couldn't frame it that way. Try a smaller change."}
         if not opened.get("ok"):
             return opened
@@ -1150,8 +1180,9 @@ class Api:
         t = self._touch
         try:
             d = learn.framing_detail(t["stack"][-1], self.cfg)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             d = None
+            self._err("measure final framing", e, file=t["path"])
         t["actions"].append({"tool": "final", **(d or {"none": True}), "nudged": bool(t.get("nudge")), "learn": False})
 
     def touchup_clone(self, src: list, points: list, radius: float):
@@ -1399,7 +1430,7 @@ class Api:
                    for g in (r.get("regions", []) if r.get("regions_on", "raw") == which else r.get("piece_regions", []) if which == "raw" else [])]
         return {"ok": True, "image": _jpeg_url(sq, 1000), "box": box, "which": which, "name": Path(path).name,
                 "reason": _stopped_reason(job["reason"])[0] if job["status"] != "done" else None, "switched": switched,
-                "strokes": strokes, "tags": learn.TAGS, "labels": learn.REGION_LABELS,
+                "strokes": strokes, "tags": learn.TAGS, "labels": learn.REGION_LABELS, "nudge_tags": {k: list(v) for k, v in learn._STEPS.items()},
                 "tags_on": r.get("tags", []), "note": r.get("note", ""),
                 "version": self._version_thumb(path) if r.get("sanal") else None}
 
@@ -1420,23 +1451,30 @@ class Api:
             return {"ok": False, "why": "This photo isn't in the list any more."}
         bx0, by0, bx1, by1 = e["box"]
         sw, sh = bx1 - bx0, by1 - by0
-        regions = []
+        regions, dropped = [], 0
         for g in strokes or []:
             try:
                 regions.append({"label": g["label"], "r": float(g["r"]) / sw,
                                 "pts": [[(float(x) - bx0) / sw, (float(y) - by0) / sh] for x, y in g["pts"]]})
             except (KeyError, TypeError, ValueError):
+                dropped += 1
                 continue
+        if dropped:
+            self._err("tell the tool: marks dropped", error=f"{dropped} of {len(strokes or [])} marks could not be read", file=e["path"])
         job = self.db.get(e["path"])
         try:
             r = learn.save_feedback(Path(self.folders["reviews"]), *pair, self.cfg, tags=tags or [], note=note or "",
                                     regions=regions, on=e["which"], reason=_stopped_reason((job or {}).get("reason"))[0] or "",
                                     app_version=__version__, source=self._original(e["path"]))
         except ValueError as err:
+            feedback_log.log_error(Path(self.folders["logs"]), where="tell the tool: save", error=repr(err), file=e["path"])
             return {"ok": False, "why": str(err)}
         self._logged(e["path"], r)
         from collections import Counter
-        return {"ok": True, "marks": dict(Counter(g["label"] for g in r["regions"])), "piece": any(g["label"] == "piece" for g in r["regions"])}
+        root = Path(self.folders["reviews"])
+        _, said = learn.photo_cfg(root, Path(e["path"]), self.cfg)
+        return {"ok": True, "marks": dict(Counter(g["label"] for g in r["regions"])), "piece": any(g["label"] == "piece" for g in r["regions"]),
+                "reedit": learn.has_feedback(root, Path(e["path"]), self.cfg), "will_use": said}
 
     def review_get(self, path: str):
         from calibration import learn
@@ -1457,6 +1495,7 @@ class Api:
             r = learn.save_review(Path(self.folders["reviews"]), *pair, self.cfg, verdict=verdict, tags=tags or [],
                                   note=note or "", app_version=__version__, source=self._original(path))
         except ValueError as e:
+            self._err("review: save", e, file=path)
             return {"ok": False, "why": str(e)}
         return {"ok": True, "review": self._logged(path, r)}
 
@@ -1479,6 +1518,7 @@ class Api:
             r = learn.attach_version(Path(self.folders["reviews"]), *pair, version, self.cfg, __version__,
                                      library=lib if len(lib) == 2 else None, source=self._original(path))
         except ValueError as e:
+            # a refused version (a different shot) is an expected answer, not a fault: not logged
             return {"ok": False, "why": str(e)}
         return {"ok": True, "review": self._logged(path, r), "version": self._version_thumb(path)}
 
@@ -1729,6 +1769,7 @@ class Api:
             import webview
             return list(self.window.create_file_dialog(getattr(webview.FileDialog, kind), **kw) or []), ""
         except Exception as e:  # noqa: BLE001 -- a picker that can't open must be reported, not swallowed
+            self._err("file picker", e)
             return [], f"The folder picker couldn't open ({type(e).__name__}: {e})."
 
     def choose_folder(self, kind: str):
@@ -1867,7 +1908,8 @@ class Api:
         for j in todo:
             try:
                 r = add_sku(Path(j["path"]), self._exports(j), self.cfg, self.folders)
-            except Exception:  # noqa: BLE001 -- one bad file must not stop the rest
+            except Exception as e:  # noqa: BLE001 -- one bad file must not stop the rest
+                self._err("SKU label (background)", e, file=j["path"])
                 r = "failed"
             self._sku["made" if isinstance(r, list) else "left_out"] += 1
             self._sku["done"] += 1
@@ -1879,10 +1921,50 @@ class Api:
         return {"ok": True}
 
     def share_logs(self):
-        dest = Path(self.folders["logs"]) / "shared_bundle.zip"
-        feedback_log.share_bundle(Path(self.folders["logs"]), dest)
+        return self.send_report()
+
+    def send_report(self, note: str = "", path: str | None = None):
+        """Send log: one zip for Vivek with the recent log, the latest errors, what is open (the photo's small preview, his review
+        and marks, what he did by hand), this Mac's settings and his note. Shown in Finder; nothing leaves the Mac by itself."""
+        from calibration import learn
+        logs = Path(self.folders["logs"])
+        t = self._touch
+        path = path or (t["path"] if t else None)  # the page passes the marking window's photo; the Edit tab's own photo is known here
+        ctx, extra, files = {}, {}, []
+        if path:
+            files.append(str(self._original(path) or path))
+            job = self.db.get(path)
+            ctx["photo"], ctx["photo status"] = Path(path).name, (job or {}).get("status")
+            if job and job.get("last_error"):
+                ctx["photo said"] = job["last_error"]
+            r = learn.load(Path(self.folders["reviews"]), Path(path))
+            if r:
+                extra["review.json"] = {k: v for k, v in r.items() if k != "image"}
+            fin = self._file(path, "finished") if job and job["status"] == "done" else None
+            if fin:
+                files.append(str(fin))
+        if t:
+            ctx["Edit tab: what he did by hand"] = t["actions"]
+            ctx["Edit tab: steps / fixes"] = [len(t["stack"]), self._fixes()]
+        if CONFIG_LOCAL.exists():
+            extra["settings.local.json"] = CONFIG_LOCAL.read_text(encoding="utf-8")
+        try:
+            dest = feedback_log.report_bundle(logs, version=__version__, note=(note or "").strip(), files=tuple(files), context=ctx, extra=extra)
+        except Exception as e:  # noqa: BLE001 -- said in words, and logged (the zip itself is what failed)
+            feedback_log.log_error(logs, where="send log", error=repr(e))
+            return {"ok": False, "why": "Couldn't make the log file: " + _plain_error(e)}
+        feedback_log.mark_sent(logs)
         _select_in_finder(str(dest))
-        return {"path": str(dest)}
+        return {"ok": True, "path": str(dest), "mb": round(dest.stat().st_size / 1e6, 2)}
+
+    def report_error(self, where: str, message: str, stack: str = ""):
+        """An error in the page itself (not in a call to the app): logged, so it is in the report."""
+        feedback_log.log_error(Path(self.folders["logs"]), where="page: " + str(where)[:80], error=str(message)[:400], trace=str(stack)[-1500:])
+        return {"ok": True}
+
+    def dismiss_problems(self):
+        feedback_log.mark_sent(Path(self.folders["logs"]))
+        return {"ok": True}
 
     def get_naming_guide(self):
         return GUIDE_HTML
@@ -2012,6 +2094,18 @@ def main():
         sys.exit(selftest())
     import webview
 
+    api = None
+
+    def _crash(where, e, tb):
+        import traceback
+        try:
+            logs = Path(api.folders["logs"]) if api is not None else Path(resolve_folders(load_config())["logs"])
+            feedback_log.log_error(logs, where=where, error=repr(e),
+                                   trace="".join(traceback.format_exception(type(e), e, tb)[-6:]))
+        except Exception:  # noqa: BLE001
+            pass
+    sys.excepthook = lambda t, e, tb: (_crash("app", e, tb), sys.__excepthook__(t, e, tb))
+    threading.excepthook = lambda a: _crash(f"background task ({a.thread.name if a.thread else '?'})", a.exc_value, a.exc_traceback)
     api = Api()
     api.window = _hidden(webview.create_window(
         "Parakkat Image Editor", url=str(UI_INDEX), js_api=api,

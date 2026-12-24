@@ -171,7 +171,7 @@ class JobStateDB:
         with self._connect() as conn:
             return conn.execute(
                 "UPDATE jobs SET status='pending', attempts=0, last_error=NULL, finished_at=NULL "
-                "WHERE path=? AND status IN ('exception', 'failed', 'done')", (path,),
+                "WHERE path=? AND status IN ('exception', 'failed', 'done', 'review')", (path,),
             ).rowcount == 1
 
     def mark_handled(self, path: str) -> bool:

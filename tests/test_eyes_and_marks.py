@@ -68,7 +68,7 @@ def test_everything_sent_to_the_page_is_plain_and_a_failure_becomes_a_message(tm
             raise KeyError("nope")
     from app.main import _guard
     out = _guard(_Broken.thing)(_Broken())
-    assert out["ok"] is False and "KeyError" in out["why"] and "Share logs" in out["why"]
+    assert out["ok"] is False and "KeyError" in out["why"] and "Send log" in out["why"]
     logged = [json.loads(x) for x in (tmp_path / "logs" / "feedback_log.jsonl").read_text().splitlines()]
     assert logged[-1]["type"] == "error" and logged[-1]["where"] == "thing"
     public = [n for n, f in vars(Api).items() if callable(f) and not n.startswith("_")]
@@ -136,7 +136,7 @@ def test_the_marking_window_saves_in_the_photos_own_shares_and_reopens_where_it_
                            {"label": "problem", "r": 0.02, "pts": [[cx, by0 + 0.01]]}, {"label": "bad"}],
                           ["piece_missed", "not_a_tag"], " the whole ring ")
     _strict(saved)
-    assert saved == {"ok": True, "marks": {"piece": 1, "problem": 1}, "piece": True}
+    assert saved == {"ok": True, "marks": {"piece": 1, "problem": 1}, "piece": True, "reedit": True, "will_use": []}
     rv = learn.load(Path(folders["reviews"]), raw)
     assert rv["verdict"] == "needs_work" and rv["tags"] == ["piece_missed"] and rv["note"] == "the whole ring"
     assert rv["regions_on"] == "raw" and rv["stopped"] == "Couldn't tell where the piece is" and "tool" not in rv

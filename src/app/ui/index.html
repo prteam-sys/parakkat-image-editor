@@ -371,6 +371,8 @@
     <button data-tab="settings">Settings</button>
   </nav>
   <div class="spacer"></div>
+  <button class="chip" id="problem-x" hidden onclick="api().dismiss_problems().then(refresh)" title="Not a real problem: hide this" style="padding:6px 9px">×</button>
+  <button class="chip" id="problem-chip" hidden onclick="sendLog()" title="Something went wrong. This packs the log into one file, shown in Finder, to send to Vivek">Problem: Send log</button>
   <button class="chip" id="update-chip" hidden onclick="openUpdate()">Update ready</button>
 </header>
 
@@ -597,7 +599,8 @@
           <button class="btn" id="rvp-skip" hidden onclick="rvSkip()" title="Leave this one waiting and go on to the next">Skip for now</button>
           <button class="btn" id="rvp-undo" onclick="rvUndo()">Undo</button>
           <button class="btn primary" id="eyes-fix" onclick="eyesSave(false, true)" hidden title="Saves your marks, then opens the reflections with the blacks you marked already outlined and picked">Fix the reflections I marked</button>
-          <button class="btn" id="eyes-retry" onclick="eyesSave(true)" hidden title="Saves your marks, then edits this photo again using the piece you outlined">Save and try again</button>
+          <button class="btn" id="eyes-retry" onclick="eyesSave(true)" hidden title="Saves what you said, then edits this photo again using it (the piece you outlined, and size / position / gold / floor changes)">Save and re-edit</button>
+          <button class="btn" id="rvp-log" onclick="sendLog()" title="Packs the log, a small preview of this photo and what you did into one file, shown in Finder, to send to Vivek">Send log</button>
           <button class="btn" id="rvp-preview" onclick="rvPreview()" title="Show the photo without the picked ones, before finishing">Show without them</button>
           <button class="btn primary big" id="rvp-finish" onclick="rvFinish()">Finish this photo</button>
         </div>
@@ -708,7 +711,7 @@
       <div class="card">
         <div class="label">Something broke?</div>
         <p class="muted" style="margin-top:0">This packs the tool's log into one file and shows it in Finder, ready to send on WhatsApp.</p>
-        <button class="btn" onclick="shareLogs()">Share logs</button>
+        <button class="btn" onclick="sendLog()">Send log</button>
       </div>
     </div>
   </section>
@@ -944,6 +947,7 @@ function render(st) {
   state = st;
   const c = st.counts, pending = c.pending || 0, working = c.processing || 0;
   $('#version-line').textContent = 'Version ' + st.version;
+  const pr = st.problems || { n: 0 }; $('#problem-chip').hidden = $('#problem-x').hidden = !pr.n; $('#problem-chip').textContent = pr.n ? `Problem (${pr.n}): Send log` : '';
   $('#version').textContent = st.version;
   for (const [id, key] of [['#src-path', 'incoming_raw'], ['#set-src', 'incoming_raw'], ['#set-out', 'output_root'], ['#cat-path', 'catalogue_masters']]) {
     $(id).textContent = shortPath(st.folders[key]); $(id).title = st.folders[key];
@@ -1385,7 +1389,7 @@ async function undoChange() {
   const r = await api().learning_undo();
   if (r.ok) { renderLearning(r.summary); toast('Undone: ' + r.undone); }
 }
-async function shareReviews() { toast('Packing your reviews…'); const r = await api().share_reviews(); toast(`Reviews file ready in Finder (${r.mb} MB)`); }
+async function shareReviews() { toast('Packing your reviews…'); const r = await api().share_reviews(); if (r.ok === false) return toast(r.why || 'Could not make the reviews file'); toast(`Reviews file ready in Finder (${r.mb} MB)`); }
 function closeModal() { $('#modal').hidden = true; }
 
 // ---------------- check the black reflections before a photo is finished ----------------
@@ -1576,11 +1580,11 @@ async function openEyes(path, which = 'raw', kind) {
   $('#rvp-which').textContent = path.split(/[\\/]/).pop() + (which === 'finished' ? ' · the finished photo' : ' · the original');
   viewReset(); $('#rvp-img').removeAttribute('src'); detailHide(); eyesDraw(); rvState('Getting the photo ready…');
   let r;
-  try { r = await api().eyes_open(path, which); } catch (err) { r = { ok: false, why: 'Could not open the photo: ' + (err && err.message || err) }; }
+  try { r = await api().eyes_open(path, which); } catch (err) { reportErr('eyes_open', err); r = { ok: false, why: 'Could not open the photo: ' + (err && err.message || err) }; }
   if (!rv.eyes || rv.eyes.path !== path) return;
   $('#eyes-find').hidden = !(r.can_relink);
   if (!r.ok) return rvState(r.why);
-  Object.assign(rv.eyes, { which: r.which, labels: r.labels, tagNames: r.tags, strokes: r.strokes, savedN: r.strokes.length, savedNote: r.note || '', tags: new Set(r.tags_on || []), loaded: true });
+  Object.assign(rv.eyes, { which: r.which, labels: r.labels, tagNames: r.tags, nudge: r.nudge_tags || {}, strokes: r.strokes, savedN: r.strokes.length, savedNote: r.note || '', tags: new Set(r.tags_on || []), loaded: true });
   rv.eyes.base = eyesSig(r.strokes, r.note, r.tags_on || []);
   if (r.which !== which) { rv.eyes.label = r.which === 'raw' ? 'piece' : 'problem'; $('#rvp-which').textContent = path.split(/[\\/]/).pop() + (r.which === 'finished' ? ' · the finished photo' : ' · the original'); }
   $('#eyes-note').value = r.note || '';
@@ -1635,11 +1639,16 @@ function eyesDraw() {
     ids.map((id) => h('button', { class: 'tag' + (E.tags.has(id) ? ' on' : ''), onclick: () => { E.tags.has(id) ? E.tags.delete(id) : E.tags.add(id); E.warned = false; eyesDraw(); } }, E.tagNames[id] || id)))));
   eyesDraftSave(E);
   const something = E.strokes.length || E.tags.size || $('#eyes-note').value.trim();
-  $('#rvp-finish').textContent = 'Save feedback'; $('#rvp-finish').disabled = rv.busy || !$('#rvp-img').getAttribute('src') || !something;
+  $('#rvp-finish').textContent = eyesActs(E) ? 'Save and re-edit' : 'Save feedback'; $('#rvp-finish').disabled = rv.busy || !$('#rvp-img').getAttribute('src') || !something;
   $('#rvp-undo').textContent = 'Undo last mark'; $('#rvp-undo').disabled = rv.busy || !E.strokes.length;
-  $('#eyes-retry').hidden = !(E.which === 'raw' && E.strokes.some((g) => g.label === 'piece')); $('#eyes-retry').disabled = rv.busy;
+  $('#eyes-retry').hidden = !eyesActs(E); $('#eyes-retry').disabled = rv.busy;
   $('#eyes-fix').hidden = !(E.which === 'finished' && E.strokes.some((g) => g.label === 'reflection')); $('#eyes-fix').disabled = rv.busy;
 }
+// Feedback the tool can act on by editing the photo again: a piece outline (on the original), or a size / position / gold / floor tag.
+const eyesActs = (E) => (E.which === 'raw' && E.strokes.some((g) => g.label === 'piece')) || (() => {
+  const by = {}; [...E.tags].forEach((t) => { const n = (E.nudge || {})[t]; if (n) (by[n[0]] = by[n[0]] || new Set()).add(n[1]); });
+  return Object.values(by).some((v) => v.size === 1);  // both ways on one setting (too big and too small) cancel: nothing to act on
+})();
 async function eyesSave(retry, fix) {
   const E = rv.eyes; if (!E || rv.busy) return;
   rv.busy = true; eyesDraw(); rvState('Saving…');
@@ -1649,8 +1658,12 @@ async function eyesSave(retry, fix) {
     E.savedN = E.strokes.length; E.savedNote = $('#eyes-note').value.trim(); E.base = eyesSig(E.strokes, E.savedNote, E.tags);
     try { localStorage.removeItem(eyesDraftKey(E)); } catch (err) { /* nothing to remove */ }
     if (fix) { const p = E.path; rvClose(); rv.busy = false; return await openFix(p, true); }  // act on the marks at once (not busy any more: the Fix window draws its buttons from rv.busy)
-    if (retry) { const t = await api().retry(E.path); if (t && t.ok === false) return rvState('Saved, but the photo could not be queued again.'); }
-    rvClose(retry ? 'Saved: the tool is editing this photo again using your outline' : 'Saved with this photo: the tool learns from it');
+    if (retry) {
+      const t = await api().retry(E.path);
+      if (!t || t.ok === false) { api().report_error('re-edit', 'could not queue the photo again after feedback: ' + E.path); return rvState('Saved, but the photo could not be queued again. A log is ready: press Send log.'); }
+    }
+    const used = (r.will_use || []).length ? ' (' + r.will_use.join('; ') + ')' : '';
+    rvClose(retry ? 'Saved: the tool is editing this photo again using what you said' + used + '. If it fails you will see a problem note to send.' : 'Saved with this photo: the tool learns from it');
   } finally { rv.busy = false; if (rv.eyes) eyesDraw(); }
 }
 async function eyesVersion() {
@@ -1894,7 +1907,7 @@ async function rvUndo() {
 }
 async function rvFinish() {
   if (rv.busy) return;
-  if (rv.eyes) return eyesSave(false);
+  if (rv.eyes) return eyesSave(eyesActs(rv.eyes));
   rv.busy = true; rvDraw();
   try {
     if (rv.sel.size) { rvState('Removing…'); const a = await rvApply(); if (!a.ok) return rvState(a.why); }
@@ -1990,10 +2003,24 @@ function renderSku(k) {
 async function setWatch(on) { render(await api().set_watch(on)); toast(on ? 'New photos will start by themselves' : 'Automatic start is off'); }
 async function sendFeedback() {
   const msg = $('#fb-text').value.trim(); if (!msg) return;
-  await api().submit_feedback(msg, $('#fb-sku').value.trim() || null);
+  const sf = await api().submit_feedback(msg, $('#fb-sku').value.trim() || null);
+  if (sf && sf.ok === false) return toast(sf.why || 'Could not save that. Your text is kept.');
   $('#fb-text').value = ''; $('#fb-sku').value = ''; toast('Thanks, saved');
 }
-async function shareLogs() { await api().share_logs(); toast('Log file ready in Finder'); }
+async function sendLog() {
+  toast('Packing the log…');
+  const note = rv.eyes ? ($('#eyes-note').value || '').trim() : '';
+  const r = await api().send_report(note, rv.eyes ? rv.eyes.path : null);
+  if (!r.ok) return toast(r.why || "Couldn't make the log file");
+  toast(`Log file ready in Finder (${r.mb} MB). Send it to Vivek.`); refresh();
+}
+// Anything that breaks in the page itself goes to the log too, so the report has it (at most 5 a minute).
+let errBudget = 5; setInterval(() => { errBudget = 5; }, 60000);
+function reportErr(where, err) {
+  try { if (errBudget-- > 0 && window.pywebview && window.pywebview.api) api().report_error(where, (err && err.message) || String(err), (err && err.stack) || ''); } catch (e) { /* the log itself failed: nothing more to do */ }
+}
+window.addEventListener('error', (e) => reportErr('error', e.error || e.message));
+window.addEventListener('unhandledrejection', (e) => reportErr('promise', e.reason));
 async function loadVault() {
   const v = await api().vault_info();
   $('#vault-line').textContent = v.files ? `${plural(v.files, 'photo', 'photos')} kept, ${v.mb} MB.` : 'Nothing kept yet.';
@@ -2073,6 +2100,7 @@ async function runSelfCheck() {
     if (s.running) return setTimeout(poll, 1500);
     $('#self-btn').disabled = false;
     $('#sys-msg').textContent = s.pass ? `Self-check passed (${s.secs} s).` : `Self-check failed: ${s.line || 'no reason given'}`;
+    if (!s.pass) refresh();
   };
   setTimeout(poll, 1500);
 }
@@ -2095,7 +2123,7 @@ async function refresh() {
   try {
     render(await api().get_state());
     renderJobs(await api().list_jobs());
-  } catch (e) { console.error(e); }
+  } catch (e) { console.error(e); reportErr('refresh', e); }
 }
 async function loop() {
   await refresh();

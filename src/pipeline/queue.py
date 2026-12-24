@@ -198,14 +198,28 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
         if from_copy and (gone := folder_gone(path, cfg, folders)):
             return {"status": "exception", "sku": sku, "reason": gone}
     if bgr is None:
+        if path.suffix.lower() in naming.CAMERA_RAW_EXTENSIONS and folders.get("logs"):  # a camera file the decoder could not read: Vivek needs to know which camera
+            feedback_log.log_error(Path(folders["logs"]).expanduser(), where=f"camera RAW not decoded: {path.name}", error=why_unreadable(path)[:300], file=str(path))
         return {"status": "exception", "sku": sku, "reason": "Couldn't open this photo. " + why_unreadable(path)}
     if not from_copy and cfg.get("vault", {}).get("keep", True):  # so feedback and fixes still work if the file is moved later
         vault.keep_original(vdir, path)
 
     hint = outline_of(path, bgr, cfg, folders)
-    align_result, retouch_result, why = edit_photo(bgr, path.name, cfg, hint)
+    used = ["the piece you outlined"] if hint is not None else []
+    use_cfg = cfg
+    if folders.get("reviews"):
+        from calibration import learn
+        try:  # what he said about this photo (too big, too dark ...) is applied to this photo's re-edit
+            use_cfg, said = learn.photo_cfg(Path(folders["reviews"]).expanduser(), path, cfg)
+            used += said
+        except Exception as e:  # noqa: BLE001 -- a damaged review never stops a photo, but Vivek is told his feedback was not applied
+            use_cfg = cfg
+            if folders.get("logs"):
+                feedback_log.log_error(Path(folders["logs"]).expanduser(), where=f"re-edit: his feedback was not applied: {path.name}",
+                                       error=repr(e), trace="".join(traceback.format_exc().splitlines(True)[-6:]), file=str(path))
+    align_result, retouch_result, why = edit_photo(bgr, path.name, use_cfg, hint)
     if why:
-        return {"status": "exception", "sku": sku, "reason": why}
+        return {"status": "exception", "sku": sku, "reason": why, "feedback_used": used}
 
     master_path = parsed and find_master(Path(folders["catalogue_masters"]).expanduser(), parsed.sku, parsed.seq)
     fid = None  # no SKU or no master on file -- not a failure, just unverifiable; recorded in the result
@@ -213,11 +227,11 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
         master = read_image(master_path)
         if master is None:
             return {"status": "exception", "sku": sku,
-                    "reason": f"Couldn't open catalogue photo {master_path.name}"}
+                    "reason": f"Couldn't open catalogue photo {master_path.name}", "feedback_used": used}
         fid = fidelity.check_against_master(retouch_result.image, master, cfg, subject=align_result.subject)
         if not fid.passed:
             return {"status": "exception", "sku": sku,
-                    "reason": f"Doesn't match catalogue photo: {fid.notes}"}
+                    "reason": f"Doesn't match catalogue photo: {fid.notes}", "feedback_used": used}
 
     # Likely black reflections left on the gold: Sanal is shown them, outlined, to pick which to remove.
     product, size = touchup.product_and_size(retouch_result.image, cfg, align_result.floor_y, align_result.body_height,
@@ -255,6 +269,7 @@ def process_one(path: Path, cfg: dict, folders: dict, hold: bool = False) -> dic
         "reflections_to_check": len(marks),
         "reflections_removed_auto": auto_removed,
         "used_outline": hint is not None,  # aligned on the piece as Sanal outlined it
+        "feedback_used": used,  # what from his feedback this edit acted on, in words
         "fidelity_checked": fid is not None,
         "fidelity": None if fid is None else {"matches": fid.good_matches, "ssim": fid.ssim_on_matched_region,
                                               "coverage": fid.coverage},
@@ -269,7 +284,10 @@ def outline_of(path: Path, bgr: np.ndarray, cfg: dict, folders: dict) -> np.ndar
     from calibration import learn
     try:
         return learn.piece_hint(Path(folders["reviews"]).expanduser(), Path(path), bgr, cfg)
-    except Exception:  # noqa: BLE001 -- a damaged review never stops a photo
+    except Exception as e:  # noqa: BLE001 -- a damaged review never stops a photo, but the outline not being used is reported
+        if folders.get("logs"):
+            feedback_log.log_error(Path(folders["logs"]).expanduser(), where=f"outline not applied: {Path(path).name}", error=repr(e),
+                                   trace="".join(traceback.format_exc().splitlines(True)[-6:]), file=str(path))
         return None
 
 
@@ -331,12 +349,15 @@ def _worker_loop(db_path: Path, cfg: dict, folders: dict, stop: threading.Event 
             else:
                 db.mark_exception(job.path, result.get("sku"), result["reason"])
                 _route_to_exceptions(path, result.get("sku"), result["reason"], folders)
+                if result.get("feedback_used") and folders.get("logs"):  # he gave feedback and the re-edit still stopped: Vivek must see it
+                    feedback_log.log_error(Path(folders["logs"]).expanduser(), where=f"re-edit with feedback: {path.name}",
+                                           error="stopped: " + result["reason"][:300] + " (used: " + "; ".join(result["feedback_used"]) + ")", file=str(path))
         except Exception as e:  # noqa: BLE001 -- a worker crash must not take the batch down
-            short = f"The tool hit an error on this photo ({type(e).__name__}). Try again; if it comes back, press Share logs on the Feedback tab and send it."
+            short = f"The tool hit an error on this photo ({type(e).__name__}). Try again; if it comes back, press Send log (top bar or Edit tab) and send the file to Vivek."
             db.mark_failed(job.path, short)
             if folders.get("logs"):
                 feedback_log.log_error(Path(folders["logs"]).expanduser(), where=f"editing {path.name}", error=repr(e),
-                                       trace="".join(traceback.format_exc().splitlines(True)[-8:]))
+                                       trace="".join(traceback.format_exc().splitlines(True)[-8:]), file=str(path))
             _route_to_exceptions(path, None, short, folders)
 
 

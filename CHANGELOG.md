@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.20.0 — automatic error reports, Send log, re-edit from Tell the tool (2026-12-24)
+
+- **Errors are logged by themselves** (`logs/feedback_log.jsonl`, `type: error`): every public call, background threads, the
+  watcher, the queue worker, the page's own errors and unhandled crashes. A report zip is built in the background after an
+  error (at most one a minute, newest 10 kept) in `logs/reports/`: `report.txt`, recent log, small previews (<= 800 px) of the
+  original and finished photo, the review, and `settings.local.json`.
+- **Send log** button (top bar, Edit tab, and the old Feedback button) builds a fresh report and opens its folder; he sends the
+  file by hand. There is no network delivery by design. A **Problem (N)** chip shows errors since the last send (dismissable).
+- **Tell the tool now re-edits**: *Save and re-edit* applies the ticked problems (too big/small, too high/low, gold too
+  dark/bright, floor too weak/strong) as one-step nudges to that photo's settings, plus the piece outline; opposite ticks cancel.
+  A failure to apply them, or a stopped re-edit, is logged. Re-queue also allowed from review status.
+- Not proven: any of this on a Mac or in Sanal's hands or the real pywebview window; re-edit quality from nudges on a wide
+  range of pieces (checked on synthetic and test photos); nothing is sent over the network. Not logged yet: vault keep
+  returning nothing, damaged review.json, empty SKU results, dropped export sizes, the bank copy prompt, update check.
+
 ## 0.19.0 — soften, blend, smudge, frame nudge, learning comparison (2026-12-22)
 
 Step 3 of the UI redesign, on top of 0.18.0. Same rules: every tool works on the photo open in the Edit tab, every step

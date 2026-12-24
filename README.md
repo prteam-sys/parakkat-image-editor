@@ -348,6 +348,14 @@ Step 3. `edittools.soften / blend / smudge` are plain pixel functions; `Api.touc
 it counts as a change and is refused after other fixes. `_measure_final()` logs the final framing; `learn.compare_summary` is
 information only. Tests: `tests/test_edit_tools.py`.
 
+## Error reports, Send log, re-edit (0.20.0)
+
+`feedback_log.log_error` -> `auto_report` builds `logs/reports/report_<time>_<uuid>.zip` (tmp then replace; newest 10 kept;
+`last_sent.txt` + `unsent_errors` drive the header chip). `Api._guard` logs every raised exception; `Api._err` is for caught
+ones; `report_error` takes the page's errors; `main()` installs `sys.excepthook` / `threading.excepthook`. `send_report` adds
+previews and settings and reveals the zip. `learn.photo_cfg` turns a photo's feedback tags into one-step nudges (opposites
+cancel); `queue.process_one` applies them and records `feedback_used`. Tests: `tests/test_reports.py`.
+
 ## Modifying this safely
 
 - Tuning a threshold or size? Edit `config/settings.default.json` (or put
